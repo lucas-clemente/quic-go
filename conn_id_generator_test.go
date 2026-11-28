@@ -369,3 +369,52 @@ func TestConnIDGeneratorAddConnRunner(t *testing.T) {
 	require.NotEmpty(t, tracker1.removed)
 	require.Equal(t, tracker1.removed, tracker2.removed)
 }
+
+func TestConnIDGeneratorRemoveConnRunner(t *testing.T) {
+	var tracker1, tracker2 connIDTracker
+	var queuedFrames []wire.Frame
+	initialConnID := protocol.ParseConnectionID([]byte{1, 1, 1, 1})
+	clientDestConnID := protocol.ParseConnectionID([]byte{2, 2, 2, 2})
+	g := newConnIDGenerator(
+		&tracker1,
+		initialConnID,
+		clientDestConnID,
+		newStatelessResetter(&StatelessResetKey{1, 2, 3, 4}),
+		&pathReceiver{},
+		func(f wire.Frame) { queuedFrames = append(queuedFrames, f) },
+		&protocol.DefaultConnectionIDGenerator{ConnLen: 5},
+	)
+	require.NoError(t, g.SetMaxActiveConnIDs(3))
+
+	h2 := &pathReceiver{}
+	require.True(t, g.AddConnRunner(&tracker2, h2))
+
+	// Retire one connection ID without expiring it yet so it sits in connIDsToRetire.
+	ncid := queuedFrames[0].(*wire.NewConnectionIDFrame)
+	now := monotime.Now()
+	require.NoError(t, g.Retire(ncid.SequenceNumber, protocol.ParseConnectionID([]byte{3, 3, 3, 3}), now.Add(time.Minute)))
+
+	// Removing tracker2 must remove initialClientDestConnID, activeSrcConnIDs, and connIDsToRetire.
+	expectedRemoved := append([]protocol.ConnectionID(nil), tracker2.added...)
+	g.RemoveConnRunner(&tracker2)
+	require.ElementsMatch(t, expectedRemoved, tracker2.removed)
+	_, ok := g.Handler(&tracker2)
+	require.False(t, ok)
+
+	// Removing an unregistered runner is a no-op.
+	var tracker3 connIDTracker
+	g.RemoveConnRunner(&tracker3)
+	require.Empty(t, tracker3.removed)
+
+	// Subsequent operations only affect tracker1, not tracker2.
+	tracker1.removed = nil
+	tracker2.removed = nil
+	g.RemoveRetiredConnIDs(now.Add(2 * time.Minute))
+	require.Equal(t, []protocol.ConnectionID{ncid.ConnectionID}, tracker1.removed)
+	require.Empty(t, tracker2.removed)
+
+	tracker1.removed = nil
+	g.RemoveAll()
+	require.NotEmpty(t, tracker1.removed)
+	require.Empty(t, tracker2.removed)
+}

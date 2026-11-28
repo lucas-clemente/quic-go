@@ -156,6 +156,7 @@ type Conn struct {
 	pathManager         *pathManager
 	largestRcvdAppData  protocol.PacketNumber
 	pathManagerOutgoing atomic.Pointer[pathManagerOutgoing]
+	initialTransport    *Transport // only set for the client
 
 	streamsMap      *streamsMap
 	connIDManager   *connIDManager
@@ -414,6 +415,9 @@ var newClientConnection = func(
 		version:             v,
 	}
 	w := &wrappedConn{pathReceiver: pathReceiver{Conn: s}}
+	if m, ok := runner.(*packetHandlerMap); ok {
+		s.initialTransport = (*Transport)(m)
+	}
 	if qlogTrace != nil {
 		s.qlogger = qlogTrace.AddProducer()
 	}
@@ -2156,12 +2160,10 @@ func (c *Conn) handlePathChallengeFrame(f *wire.PathChallengeFrame, path pathID,
 		c.queueControlFrame(resp)
 		return nil
 	}
-	// The Transport is unknown for the path that the connection was dialed on, and for closed paths.
-	// The PATH_RESPONSE is then sent on the active path, which violates RFC 9000, Section 8.2.2.
-	// TODO: drop the PATH_CHALLENGE once closing a path unregisters its pathReceiver.
 	tr, ok := c.getPathManager().Transport(path)
 	if !ok {
-		c.queueControlFrame(resp)
+		// The path was closed, or the connection migrated away from the handshake path.
+		// Drop the PATH_CHALLENGE instead of responding on the active path (RFC 9000, Section 8.2.2).
 		return nil
 	}
 	// the response is sent directly, so enforce the send loop's limit on tracked packets
@@ -3236,8 +3238,10 @@ func (c *Conn) getPathManager() *pathManagerOutgoing {
 
 	// Initialize the path manager
 	new := newPathManagerOutgoing(
+		c.initialTransport,
 		c.connIDManager.GetConnIDForPath,
 		c.connIDManager.RetireConnIDForPath,
+		func(tr *Transport) { c.connIDGenerator.RemoveConnRunner((*packetHandlerMap)(tr)) },
 		c.scheduleSending,
 	)
 	if c.pathManagerOutgoing.CompareAndSwap(old, new) {

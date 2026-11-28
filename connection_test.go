@@ -3857,3 +3857,23 @@ func TestConnectionSendEmptyDatagram(t *testing.T) {
 	// an empty DATAGRAM frame with a length field is 2 bytes
 	require.Equal(t, &DatagramTooLargeError{}, tc.conn.SendDatagram(nil))
 }
+
+func TestConnectionDropPathChallengeOnClosedPath(t *testing.T) {
+	tc := newClientTestConnection(t, nil, nil, false, connectionOptHandshakeConfirmed())
+	require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
+		InitialSourceConnectionID:       tc.destConnID,
+		OriginalDestinationConnectionID: tc.destConnID,
+	}))
+	tr := &Transport{Conn: newUDPConnLocalhost(t), StatelessResetKey: &StatelessResetKey{}}
+	defer tr.Close()
+	path, err := tc.conn.AddPath(tr)
+	require.NoError(t, err)
+	require.NoError(t, path.Close())
+
+	// Receiving a PATH_CHALLENGE on a closed path must be dropped instead of
+	// queuing a PATH_RESPONSE on the active path.
+	now := monotime.Now()
+	require.NoError(t, tc.conn.handlePathChallengeFrame(&wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}}, path.id, now))
+	f, _ := tc.conn.framer.AppendControlFrames(nil, 1000, now, protocol.Version1)
+	require.Empty(t, f)
+}

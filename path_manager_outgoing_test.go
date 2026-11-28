@@ -15,10 +15,12 @@ import (
 func TestPathManagerOutgoingPathProbing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pm := newPathManagerOutgoing(
+			nil,
 			func(id pathID) (protocol.ConnectionID, bool) {
 				return protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}), true
 			},
 			func(id pathID) { t.Fatal("didn't expect any connection ID to be retired") },
+			nil,
 			func() {},
 		)
 
@@ -138,8 +140,10 @@ func TestPathManagerOutgoingRetransmissions(t *testing.T) {
 		var retiredConnIDs []protocol.ConnectionID
 		scheduledSending := make(chan struct{}, 20)
 		pm := newPathManagerOutgoing(
+			nil,
 			func(id pathID) (protocol.ConnectionID, bool) { return connIDs[id], true },
 			func(id pathID) { retiredConnIDs = append(retiredConnIDs, connIDs[id]) },
+			nil,
 			func() { scheduledSending <- struct{}{} },
 		)
 
@@ -253,12 +257,14 @@ func TestPathManagerOutgoingAbandonPath(t *testing.T) {
 		}
 		var retiredPaths []pathID
 		pm := newPathManagerOutgoing(
+			nil,
 			func(id pathID) (protocol.ConnectionID, bool) {
 				connID := connIDs[0]
 				connIDs = connIDs[1:]
 				return connID, true
 			},
 			func(id pathID) { retiredPaths = append(retiredPaths, id) },
+			nil,
 			func() {},
 		)
 
@@ -320,6 +326,7 @@ func TestPathManagerOutgoingAbandonValidatedPath(t *testing.T) {
 		}
 		var retiredPaths []pathID
 		pm := newPathManagerOutgoing(
+			nil,
 			func(id pathID) (protocol.ConnectionID, bool) {
 				if len(connIDs) == 0 {
 					return protocol.ConnectionID{}, false
@@ -329,6 +336,7 @@ func TestPathManagerOutgoingAbandonValidatedPath(t *testing.T) {
 				return connID, true
 			},
 			func(id pathID) { retiredPaths = append(retiredPaths, id) },
+			nil,
 			func() {},
 		)
 
@@ -349,5 +357,65 @@ func TestPathManagerOutgoingAbandonValidatedPath(t *testing.T) {
 		require.NoError(t, p.Close())
 		require.Equal(t, []pathID{p.id}, retiredPaths,
 			"the connection ID of a validated path must be retired when the path is abandoned")
+	})
+}
+
+func TestPathManagerOutgoingUnregisterTransport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr1 := &Transport{}
+		tr2 := &Transport{}
+		tr3 := &Transport{}
+
+		var unregistered []*Transport
+		pm := newPathManagerOutgoing(
+			tr1,
+			func(id pathID) (protocol.ConnectionID, bool) {
+				return protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, byte(id)}), true
+			},
+			func(pathID) {},
+			func(tr *Transport) { unregistered = append(unregistered, tr) },
+			func() {},
+		)
+
+		// Closing a probed path unregisters its Transport.
+		p1 := pm.NewPath(tr2, time.Second, func(pathID) {})
+		go func() { _ = p1.Probe(context.Background()) }()
+		synctest.Wait()
+		require.NoError(t, p1.Close())
+		require.Equal(t, []*Transport{tr2}, unregistered)
+		unregistered = nil
+
+		// Multiple paths sharing the same Transport: only unregister when the last path closes.
+		p2 := pm.NewPath(tr3, time.Second, func(pathID) {})
+		p3 := pm.NewPath(tr3, time.Second, func(pathID) {})
+		go func() { _ = p2.Probe(context.Background()) }()
+		go func() { _ = p3.Probe(context.Background()) }()
+		synctest.Wait()
+		require.NoError(t, p2.Close())
+		require.Empty(t, unregistered)
+		require.NoError(t, p3.Close())
+		require.Equal(t, []*Transport{tr3}, unregistered)
+		unregistered = nil
+
+		// Closing a path on tr1 while path 0 is still active must not unregister tr1.
+		p4 := pm.NewPath(tr1, time.Second, func(pathID) {})
+		go func() { _ = p4.Probe(context.Background()) }()
+		synctest.Wait()
+		require.NoError(t, p4.Close())
+		require.Empty(t, unregistered)
+
+		// Switching away from path 0 unregisters tr1 when no other path uses it.
+		p5 := pm.NewPath(tr2, time.Second, func(pathID) {})
+		errChan := make(chan error, 1)
+		go func() { errChan <- p5.Probe(context.Background()) }()
+		synctest.Wait()
+		_, f, _, ok := pm.NextPathToProbe()
+		require.True(t, ok)
+		pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: f.Frame.(*wire.PathChallengeFrame).Data})
+		synctest.Wait()
+		require.NoError(t, <-errChan)
+
+		require.NoError(t, p5.Switch())
+		require.Equal(t, []*Transport{tr1}, unregistered)
 	})
 }

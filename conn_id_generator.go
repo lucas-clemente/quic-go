@@ -3,6 +3,7 @@ package quic
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/quic-go/quic-go/internal/monotime"
@@ -39,6 +40,7 @@ type connIDToRetire struct {
 }
 
 type connIDGenerator struct {
+	mx          sync.Mutex
 	generator   ConnectionIDGenerator
 	highestSeq  uint64
 	connRunners connRunners
@@ -74,6 +76,9 @@ func newConnIDGenerator(
 }
 
 func (m *connIDGenerator) SetMaxActiveConnIDs(limit uint64) error {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	if m.generator.ConnectionIDLen() == 0 {
 		return nil
 	}
@@ -92,6 +97,9 @@ func (m *connIDGenerator) SetMaxActiveConnIDs(limit uint64) error {
 }
 
 func (m *connIDGenerator) Retire(seq uint64, sentWithDestConnID protocol.ConnectionID, expiry monotime.Time) error {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	if seq > m.highestSeq {
 		return &qerr.TransportError{
 			ErrorCode:    qerr.ProtocolViolation,
@@ -142,6 +150,9 @@ func (m *connIDGenerator) issueNewConnID() error {
 }
 
 func (m *connIDGenerator) SetHandshakeComplete(connIDExpiry monotime.Time) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	if m.initialClientDestConnID.Valid() {
 		m.queueConnIDForRetiring(m.initialClientDestConnID, connIDExpiry)
 		m.initialClientDestConnID = protocol.ConnectionID{}
@@ -151,10 +162,16 @@ func (m *connIDGenerator) SetHandshakeComplete(connIDExpiry monotime.Time) {
 // IsInitialClientDestConnID reports whether the connection ID is the one the client used on its Initial packets.
 // It returns false on the client, and once the handshake is complete.
 func (m *connIDGenerator) IsInitialClientDestConnID(id protocol.ConnectionID) bool {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	return m.initialClientDestConnID.Valid() && m.initialClientDestConnID == id
 }
 
 func (m *connIDGenerator) RemoveRetiredConnIDs(now monotime.Time) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	if len(m.connIDsToRetire) == 0 {
 		return
 	}
@@ -168,6 +185,9 @@ func (m *connIDGenerator) RemoveRetiredConnIDs(now monotime.Time) {
 }
 
 func (m *connIDGenerator) RemoveAll() {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	if m.initialClientDestConnID.Valid() {
 		m.connRunners.RemoveConnectionID(m.initialClientDestConnID)
 	}
@@ -180,6 +200,9 @@ func (m *connIDGenerator) RemoveAll() {
 }
 
 func (m *connIDGenerator) ReplaceWithClosed(connClose []byte, expiry time.Duration) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	connIDs := make([]protocol.ConnectionID, 0, len(m.activeSrcConnIDs)+len(m.connIDsToRetire)+1)
 	if m.initialClientDestConnID.Valid() {
 		connIDs = append(connIDs, m.initialClientDestConnID)
@@ -195,6 +218,9 @@ func (m *connIDGenerator) ReplaceWithClosed(connClose []byte, expiry time.Durati
 
 // Handler returns the pathReceiver that the connection IDs are registered with on the transport.
 func (m *connIDGenerator) Handler(runner connRunner) (*pathReceiver, bool) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	h, ok := m.connRunners[runner]
 	return h, ok
 }
@@ -202,6 +228,9 @@ func (m *connIDGenerator) Handler(runner connRunner) (*pathReceiver, bool) {
 // AddConnRunner registers all connection IDs with the pathReceiver on the transport.
 // It returns false if the transport was already added.
 func (m *connIDGenerator) AddConnRunner(runner connRunner, h *pathReceiver) bool {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
 	// The transport might have already been added earlier.
 	// This happens for every PATH_CHALLENGE sent on the transport after the first one (including retransmissions),
 	// and if the application migrates back to an old path.
@@ -216,4 +245,24 @@ func (m *connIDGenerator) AddConnRunner(runner connRunner, h *pathReceiver) bool
 		runner.Add(connID, h)
 	}
 	return true
+}
+
+// RemoveConnRunner unregisters all connection IDs from the transport.
+func (m *connIDGenerator) RemoveConnRunner(runner connRunner) {
+	m.mx.Lock()
+	defer m.mx.Unlock()
+
+	if _, ok := m.connRunners[runner]; !ok {
+		return
+	}
+	delete(m.connRunners, runner)
+	if m.initialClientDestConnID.Valid() {
+		runner.Remove(m.initialClientDestConnID)
+	}
+	for _, connID := range m.activeSrcConnIDs {
+		runner.Remove(connID)
+	}
+	for _, c := range m.connIDsToRetire {
+		runner.Remove(c.connID)
+	}
 }

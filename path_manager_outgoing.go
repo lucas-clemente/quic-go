@@ -117,9 +117,11 @@ func (p *pathOutgoing) ProbeSent() <-chan struct{} { return p.probeSent }
 func (p *pathOutgoing) Validated() <-chan struct{} { return p.validated }
 
 type pathManagerOutgoing struct {
-	getConnID       func(pathID) (_ protocol.ConnectionID, ok bool)
-	retireConnID    func(pathID)
-	scheduleSending func()
+	initialTransport    *Transport
+	getConnID           func(pathID) (_ protocol.ConnectionID, ok bool)
+	retireConnID        func(pathID)
+	unregisterTransport func(*Transport)
+	scheduleSending     func()
 
 	mx             sync.Mutex
 	activePath     pathID
@@ -133,17 +135,21 @@ type pathManagerOutgoing struct {
 // function must be side-effect free as it may be called multiple times for a
 // single connection.
 func newPathManagerOutgoing(
+	initialTransport *Transport,
 	getConnID func(pathID) (_ protocol.ConnectionID, ok bool),
 	retireConnID func(pathID),
+	unregisterTransport func(*Transport),
 	scheduleSending func(),
 ) *pathManagerOutgoing {
 	return &pathManagerOutgoing{
-		activePath:      0, // at initialization time, we're guaranteed to be using the handshake path
-		nextPathID:      1,
-		getConnID:       getConnID,
-		retireConnID:    retireConnID,
-		scheduleSending: scheduleSending,
-		paths:           make(map[pathID]*pathOutgoing, 4),
+		initialTransport:    initialTransport,
+		activePath:          0, // at initialization time, we're guaranteed to be using the handshake path
+		nextPathID:          1,
+		getConnID:           getConnID,
+		retireConnID:        retireConnID,
+		unregisterTransport: unregisterTransport,
+		scheduleSending:     scheduleSending,
+		paths:               make(map[pathID]*pathOutgoing, 4),
 	}
 }
 
@@ -185,6 +191,18 @@ func (pm *pathManagerOutgoing) removePath(id pathID) error {
 	return nil
 }
 
+func (pm *pathManagerOutgoing) isTransportInUse(tr *Transport) bool {
+	if pm.activePath == 0 && pm.initialTransport == tr {
+		return true
+	}
+	for _, p := range pm.paths {
+		if p.tr == tr {
+			return true
+		}
+	}
+	return false
+}
+
 func (pm *pathManagerOutgoing) removePathImpl(id pathID) error {
 	pm.mx.Lock()
 	defer pm.mx.Unlock()
@@ -192,11 +210,15 @@ func (pm *pathManagerOutgoing) removePathImpl(id pathID) error {
 	if id == pm.activePath {
 		return errors.New("cannot close active path")
 	}
-	if _, ok := pm.paths[id]; !ok {
+	p, ok := pm.paths[id]
+	if !ok {
 		return nil
 	}
 	pm.retireConnID(id)
 	delete(pm.paths, id)
+	if pm.unregisterTransport != nil && !pm.isTransportInUse(p.tr) {
+		pm.unregisterTransport(p.tr)
+	}
 	return nil
 }
 
@@ -211,8 +233,15 @@ func (pm *pathManagerOutgoing) switchToPath(id pathID) error {
 	if !p.isValidated {
 		return ErrPathNotValidated
 	}
+	prevActivePath := pm.activePath
 	pm.pathToSwitchTo = p
 	pm.activePath = id
+	if prevActivePath == 0 && pm.initialTransport != nil {
+		if pm.unregisterTransport != nil && !pm.isTransportInUse(pm.initialTransport) {
+			pm.unregisterTransport(pm.initialTransport)
+		}
+		pm.initialTransport = nil
+	}
 	return nil
 }
 

@@ -204,16 +204,16 @@ func TestConnectionMigration(t *testing.T) {
 		require.NoError(t, err)
 		n, ns = len(clientEvents.Events()), len(serverEvents.Events())
 		require.NoError(t, path2.Probe(ctx))
-		// the handshake path was assigned its tuple when switching away from it
-		require.Equal(t, []string{"0"}, probeTuples(&clientEvents, n))
-		require.Len(t, assignedTuples(&clientEvents), 3)
+		// the handshake transport was unregistered when switching away from it, so it gets a new tuple
+		require.Equal(t, []string{"2"}, probeTuples(&clientEvents, n))
+		require.Len(t, assignedTuples(&clientEvents), 4)
 		// for the server, the old address is a new path
 		require.Equal(t, []string{"1"}, probeTuples(&serverEvents, ns))
 		time.Sleep(3 * rtt) // wait for ACKs
 		n = len(clientEvents.Events())
 		require.NoError(t, path2.Switch())
 		sendAndReceiveFile(t) // stream 14
-		require.Equal(t, []string{"1", "0", "", "1", ""}, assignedTuples(&clientEvents))
+		require.Equal(t, []string{"1", "0", "", "2", "1", ""}, assignedTuples(&clientEvents))
 		require.Equal(t, []string{""}, sentTuples(n))
 		require.Eventually(t, func() bool {
 			return slices.Equal([]string{"0", "", "1", ""}, assignedTuples(&serverEvents))
@@ -270,5 +270,110 @@ func hasFrame[T any](frames []qlog.Frame) bool {
 	return slices.ContainsFunc(frames, func(f qlog.Frame) bool {
 		_, ok := f.Frame.(T)
 		return ok
+	})
+}
+
+func TestConnectionMigrationCloseProbedPath(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const rtt = 5 * time.Millisecond
+		network := newTestNetworkWithSettings(t, simnet.NodeBiDiLinkSettings{Latency: rtt / 2})
+
+		ln, err := quic.Listen(network.NewConn(), getTLSConfig(), getQuicConfig(nil))
+		require.NoError(t, err)
+		defer ln.Close()
+
+		tr1 := &quic.Transport{Conn: network.NewConn()}
+		defer tr1.Close()
+		tr2 := &quic.Transport{Conn: network.NewConn()}
+		tr3 := &quic.Transport{Conn: network.NewConn()}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		conn, err := tr1.Dial(ctx, ln.Addr(), getTLSClientConfig(), getQuicConfig(nil))
+		require.NoError(t, err)
+		defer conn.CloseWithError(0, "")
+
+		sconn, err := ln.Accept(ctx)
+		require.NoError(t, err)
+		defer sconn.CloseWithError(0, "")
+
+		// Probe a path on tr2, close it, and close tr2: conn must remain usable on tr1.
+		p2, err := conn.AddPath(tr2)
+		require.NoError(t, err)
+		require.NoError(t, p2.Probe(ctx))
+		require.NoError(t, p2.Close())
+		require.NoError(t, tr2.Close())
+
+		// Multiple paths sharing tr3: closing one must not unregister tr3 until the last closes.
+		p3a, err := conn.AddPath(tr3)
+		require.NoError(t, err)
+		require.NoError(t, p3a.Probe(ctx))
+		p3b, err := conn.AddPath(tr3)
+		require.NoError(t, err)
+		require.NoError(t, p3b.Probe(ctx))
+
+		require.NoError(t, p3a.Close())
+		require.NoError(t, p3b.Close())
+		require.NoError(t, tr3.Close())
+
+		str, err := conn.OpenUniStream()
+		require.NoError(t, err)
+		_, err = str.Write([]byte("still alive"))
+		require.NoError(t, err)
+		require.NoError(t, str.Close())
+
+		sstr, err := sconn.AcceptUniStream(ctx)
+		require.NoError(t, err)
+		data, err := io.ReadAll(sstr)
+		require.NoError(t, err)
+		require.Equal(t, []byte("still alive"), data)
+	})
+}
+
+func TestConnectionMigrationCloseOldTransport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const rtt = 5 * time.Millisecond
+		network := newTestNetworkWithSettings(t, simnet.NodeBiDiLinkSettings{Latency: rtt / 2})
+
+		ln, err := quic.Listen(network.NewConn(), getTLSConfig(), getQuicConfig(nil))
+		require.NoError(t, err)
+		defer ln.Close()
+
+		tr1 := &quic.Transport{Conn: network.NewConn()}
+		tr2 := &quic.Transport{Conn: network.NewConn()}
+		defer tr2.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		conn, err := tr1.Dial(ctx, ln.Addr(), getTLSClientConfig(), getQuicConfig(nil))
+		require.NoError(t, err)
+		defer conn.CloseWithError(0, "")
+
+		sconn, err := ln.Accept(ctx)
+		require.NoError(t, err)
+		defer sconn.CloseWithError(0, "")
+
+		path, err := conn.AddPath(tr2)
+		require.NoError(t, err)
+		require.NoError(t, path.Probe(ctx))
+		require.NoError(t, path.Switch())
+
+		// Give the run loop a moment to switch sendConn to tr2 before closing tr1.
+		time.Sleep(rtt)
+		require.NoError(t, tr1.Close())
+
+		str, err := conn.OpenUniStream()
+		require.NoError(t, err)
+		_, err = str.Write([]byte("migrated"))
+		require.NoError(t, err)
+		require.NoError(t, str.Close())
+
+		sstr, err := sconn.AcceptUniStream(ctx)
+		require.NoError(t, err)
+		data, err := io.ReadAll(sstr)
+		require.NoError(t, err)
+		require.Equal(t, []byte("migrated"), data)
 	})
 }

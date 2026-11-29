@@ -242,9 +242,9 @@ func TestSentPacketHistoryPathProbes(t *testing.T) {
 			pns = append(pns, pn)
 			switch pn {
 			case 2, 5:
-				require.True(t, p.isPathProbePacket)
+				require.True(t, p.IsPathProbePacket)
 			default:
-				require.False(t, p.isPathProbePacket)
+				require.False(t, p.IsPathProbePacket)
 			}
 		}
 		return pns

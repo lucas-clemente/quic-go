@@ -209,6 +209,10 @@ func (c *renoSender) OnCongestionEvent(packetNumber protocol.PacketNumber) {
 	c.numAckedPackets = 0
 }
 
+func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber) {
+	c.OnCongestionEvent(largestAcked)
+}
+
 func (c *renoSender) OnSpuriousLoss(packetNumber protocol.PacketNumber) {
 	if !c.undoState.IsActive() {
 		return

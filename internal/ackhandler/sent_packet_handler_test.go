@@ -1594,7 +1594,7 @@ func TestSentPacketHandlerECN(t *testing.T) {
 	pn := sendPacket(t, now, protocol.ECT0)
 	gomock.InOrder(
 		ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(true),
-		cong.EXPECT().OnCongestionEvent(pn),
+		cong.EXPECT().OnECNCongestionEvent(pn),
 		cong.EXPECT().OnCongestionEvent(pns[1]),
 		ecnHandler.EXPECT().LostPacket(pns[1]),
 		cong.EXPECT().OnSpuriousLoss(pns[0]),
@@ -1637,7 +1637,7 @@ func TestSentPacketHandlerECN(t *testing.T) {
 
 	gomock.InOrder(
 		ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(true),
-		cong.EXPECT().OnCongestionEvent(pns[0]),
+		cong.EXPECT().OnECNCongestionEvent(pns[0]),
 	)
 	_, err = sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns[0])}, protocol.Encryption1RTT, now.Add(100*time.Millisecond))
 	require.NoError(t, err)

@@ -15,6 +15,8 @@ type SendAlgorithm interface {
 	MaybeExitSlowStart()
 	OnPacketAcked(number protocol.PacketNumber, priorInFlight protocol.ByteCount)
 	OnCongestionEvent(number protocol.PacketNumber)
+	// OnECNCongestionEvent is called when an ACK frame increases the CE count.
+	OnECNCongestionEvent(largestAcked protocol.PacketNumber)
 	OnSpuriousLoss(number protocol.PacketNumber)
 	SetMaxDatagramSize(protocol.ByteCount)
 }

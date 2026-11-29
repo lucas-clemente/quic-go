@@ -393,11 +393,11 @@ func TestRenoSenderSpuriousLossWithECN(t *testing.T) {
 			sender := newTestRenoSender()
 			sender.SendAvailableSendWindow()
 			if ecnFirst {
-				sender.sender.OnCongestionEvent(10)
+				sender.sender.OnECNCongestionEvent(10)
 			}
 			sender.LoseNPackets(1)
 			if !ecnFirst {
-				sender.sender.OnCongestionEvent(10)
+				sender.sender.OnECNCongestionEvent(10)
 			}
 			window := sender.sender.GetCongestionWindow()
 			sender.sender.OnSpuriousLoss(1)

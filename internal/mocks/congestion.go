@@ -227,6 +227,42 @@ func (c *MockSendAlgorithmOnCongestionEventCall) DoAndReturn(f func(protocol.Pac
 	return c
 }
 
+// OnECNCongestionEvent mocks base method.
+func (m *MockSendAlgorithm) OnECNCongestionEvent(largestAcked protocol.PacketNumber) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "OnECNCongestionEvent", largestAcked)
+}
+
+// OnECNCongestionEvent indicates an expected call of OnECNCongestionEvent.
+func (mr *MockSendAlgorithmMockRecorder) OnECNCongestionEvent(largestAcked any) *MockSendAlgorithmOnECNCongestionEventCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OnECNCongestionEvent", reflect.TypeOf((*MockSendAlgorithm)(nil).OnECNCongestionEvent), largestAcked)
+	return &MockSendAlgorithmOnECNCongestionEventCall{Call: call}
+}
+
+// MockSendAlgorithmOnECNCongestionEventCall wrap *gomock.Call
+type MockSendAlgorithmOnECNCongestionEventCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockSendAlgorithmOnECNCongestionEventCall) Return() *MockSendAlgorithmOnECNCongestionEventCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockSendAlgorithmOnECNCongestionEventCall) Do(f func(protocol.PacketNumber)) *MockSendAlgorithmOnECNCongestionEventCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockSendAlgorithmOnECNCongestionEventCall) DoAndReturn(f func(protocol.PacketNumber)) *MockSendAlgorithmOnECNCongestionEventCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // OnPacketAcked mocks base method.
 func (m *MockSendAlgorithm) OnPacketAcked(number protocol.PacketNumber, priorInFlight protocol.ByteCount) {
 	m.ctrl.T.Helper()

@@ -1108,6 +1108,25 @@ func TestSendStreamCancellation(t *testing.T) {
 	})
 }
 
+func TestSendStreamCancelWriteBeforeCloseForShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mockSender := NewMockStreamSender(gomock.NewController(t))
+		str := newSendStream(context.Background(), 42, mockSender, newTestStreamFlowControllerWithSendWindow(42, protocol.MaxByteCount), false)
+		mockSender.EXPECT().onHasStreamData(protocol.StreamID(42), str)
+		errChan := make(chan error, 1)
+		go func() {
+			_, err := str.Write(make([]byte, protocol.MaxPacketBufferSize+1))
+			errChan <- err
+		}()
+		synctest.Wait()
+
+		mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(42), str)
+		str.CancelWrite(1234)
+		str.closeForShutdown(assert.AnError)
+		require.ErrorIs(t, <-errChan, &StreamError{StreamID: 42, ErrorCode: 1234})
+	})
+}
+
 // It is possible to cancel a stream after it has been closed.
 // This is useful if the applications wants to prevent the retransmission of outstanding stream data.
 func TestSendStreamCancellationAfterClose(t *testing.T) {

@@ -721,6 +721,24 @@ func TestReceiveStreamCancellation(t *testing.T) {
 	})
 }
 
+func TestReceiveStreamCancelReadBeforeCloseForShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mockSender := NewMockStreamSender(gomock.NewController(t))
+		str := newReceiveStream(42, mockSender, newTestStreamFlowController(42))
+		errChan := make(chan error, 1)
+		go func() {
+			_, err := str.Read([]byte{0})
+			errChan <- err
+		}()
+		synctest.Wait()
+
+		mockSender.EXPECT().onHasStreamControlFrame(protocol.StreamID(42), str)
+		str.CancelRead(1234)
+		str.closeForShutdown(assert.AnError)
+		require.ErrorIs(t, <-errChan, &StreamError{StreamID: 42, ErrorCode: 1234})
+	})
+}
+
 func TestReceiveStreamCancelReadAbandonsUnreadData(t *testing.T) {
 	const streamID protocol.StreamID = 42
 	mockCtrl := gomock.NewController(t)

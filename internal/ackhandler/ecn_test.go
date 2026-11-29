@@ -17,7 +17,7 @@ import (
 func getAckedPackets(pns ...protocol.PacketNumber) []packetWithPacketNumber {
 	var packets []packetWithPacketNumber
 	for _, p := range pns {
-		packets = append(packets, packetWithPacketNumber{PacketNumber: p})
+		packets = append(packets, packetWithPacketNumber{PacketNumber: p, packet: &packet{}})
 	}
 	return packets
 }
@@ -134,6 +134,23 @@ func TestECNValidationInUnknownState(t *testing.T) {
 	require.False(t, ecnTracker.HandleNewlyAcked(getAckedPackets(7), 1, 0, 0))
 	require.Equal(t,
 		[]qlogwriter.Event{qlog.ECNStateUpdated{State: qlog.ECNStateCapable}},
+		eventRecorder.Events(),
+	)
+}
+
+func TestECNPathProbe(t *testing.T) {
+	var eventRecorder events.Recorder
+	ecnTracker := newECNTracker(utils.DefaultLogger, &eventRecorder)
+	require.Equal(t, protocol.ECT0, ecnTracker.Mode())
+	ecnTracker.SentPacket(monotime.Now(), 0, protocol.ECT0)
+	// path probes are sent without ECN marking, and aren't passed to the ECN tracker
+	probe := packetWithPacketNumber{PacketNumber: 1, packet: &packet{IsPathProbePacket: true}}
+	require.False(t, ecnTracker.HandleNewlyAcked(append(getAckedPackets(0), probe), 1, 0, 0))
+	require.Equal(t,
+		[]qlogwriter.Event{
+			qlog.ECNStateUpdated{State: qlog.ECNStateTesting},
+			qlog.ECNStateUpdated{State: qlog.ECNStateCapable},
+		},
 		eventRecorder.Events(),
 	)
 }

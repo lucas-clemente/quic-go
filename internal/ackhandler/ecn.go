@@ -209,6 +209,10 @@ func (e *ecnTracker) HandleNewlyAcked(packets []packetWithPacketNumber, ect0, ec
 	// Count ECT0 and ECT1 marks that we used when sending the packets that are now being acknowledged.
 	var ackedECT0, ackedECT1 int64
 	for _, p := range packets {
+		// path probes are sent without ECN marking
+		if p.IsPathProbePacket {
+			continue
+		}
 		//nolint:exhaustive // We only ever send ECT(0) and ECT(1).
 		switch e.ecnMarking(p.PacketNumber) {
 		case protocol.ECT0:

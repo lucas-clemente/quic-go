@@ -1,6 +1,7 @@
 name: Benchmarks
 
 permissions:
+  actions: write
   contents: read
   id-token: write
 
@@ -30,8 +31,19 @@ jobs:
           go-version: "1.27.x"
           check-latest: true
           cache: false
+      - uses: ./.github/actions/go-cache-restore
+        id: go-cache
+        with:
+          name: codspeed
       - name: Run the benchmarks
         uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
+        env:
+          # The CodSpeed Go runner builds with an empty cache unless GOCACHE is set.
+          GOCACHE: ${{ steps.go-cache.outputs.path }}
         with:
           mode: walltime
           run: go test -run=^$ -bench=. ./integrationtests/self
+      - uses: ./.github/actions/go-cache-save
+        with:
+          path: ${{ steps.go-cache.outputs.path }}
+          key: ${{ steps.go-cache.outputs.key }}

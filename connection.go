@@ -179,6 +179,8 @@ type Conn struct {
 	mtuDiscoverer *mtuFinder // initialized after the first write at the configured Initial size
 
 	maxPayloadSizeEstimate atomic.Uint32
+	// the max_udp_payload_size we sent to the peer
+	maxUDPPayloadSize protocol.ByteCount
 
 	cryptoStreamHandler cryptoStreamHandler
 
@@ -290,6 +292,7 @@ var newConnection = func(
 		srcConnIDLen:        srcConnID.Len(),
 		tokenGenerator:      tokenGenerator,
 		perspective:         protocol.PerspectiveServer,
+		maxUDPPayloadSize:   maxUDPPayloadSize,
 		qlogTrace:           qlogTrace,
 		logger:              logger,
 		version:             v,
@@ -409,6 +412,7 @@ var newClientConnection = func(
 		handshakeDestConnID: destConnID,
 		srcConnIDLen:        srcConnID.Len(),
 		perspective:         protocol.PerspectiveClient,
+		maxUDPPayloadSize:   maxUDPPayloadSize,
 		logID:               destConnID.String(),
 		logger:              logger,
 		qlogTrace:           qlogTrace,
@@ -927,7 +931,7 @@ func (c *Conn) switchToNewPath(tr *Transport, now monotime.Time) {
 		}
 	}
 
-	initialPacketSize := protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize))
+	initialPacketSize := min(protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize)), c.maxMTU())
 	c.sentPacketHandler.MigratedPath(now, initialPacketSize)
 	c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))
 	c.mtuDiscoverer.Reset(initialPacketSize, c.maxMTU())
@@ -1328,7 +1332,7 @@ func (c *Conn) handleShortHeaderPacket(
 		return true, err
 	}
 	c.queueControlFrame(&wire.NewTokenFrame{Token: token})
-	initialPacketSize := protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize))
+	initialPacketSize := min(protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize)), c.maxMTU())
 	c.sentPacketHandler.MigratedPath(p.rcvTime, initialPacketSize)
 	c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))
 	c.mtuDiscoverer.Reset(initialPacketSize, c.maxMTU())
@@ -2973,7 +2977,7 @@ func (c *Conn) sendPackedCoalescedPacket(packet *coalescedPacket, ecn protocol.E
 			return err
 		}
 	}
-	initialPacketSize := c.config.initialPacketSize()
+	initialPacketSize := c.initialPacketSize()
 	if packetSize >= initialPacketSize {
 		if err != nil {
 			initialPacketSize = protocol.MinInitialPacketSize
@@ -3012,9 +3016,15 @@ func (c *Conn) maxPacketSize() protocol.ByteCount {
 		return protocol.MinInitialPacketSize
 	}
 	if c.mtuDiscoverer == nil {
-		return c.config.initialPacketSize()
+		return c.initialPacketSize()
 	}
 	return c.mtuDiscoverer.CurrentSize()
+}
+
+// initialPacketSize is the configured Initial packet size,
+// capped at the max_udp_payload_size of the peer.
+func (c *Conn) initialPacketSize() protocol.ByteCount {
+	return min(c.config.initialPacketSize(), c.maxMTU())
 }
 
 // AcceptStream returns the next stream opened by the peer, blocking until one is available.
@@ -3263,6 +3273,10 @@ func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	}
 	if c.peerParams.Load().DisableActiveMigration {
 		return nil, errors.New("server disabled connection migration")
+	}
+	// The peer may send datagrams up to the max_udp_payload_size we advertised on every path.
+	if t.maxUDPPayloadSize() < c.maxUDPPayloadSize {
+		return nil, fmt.Errorf("the Transport's MaxUDPPayloadSize (%d) is smaller than the max_udp_payload_size sent to the peer (%d)", t.maxUDPPayloadSize(), c.maxUDPPayloadSize)
 	}
 	if err := t.init(false); err != nil {
 		return nil, err

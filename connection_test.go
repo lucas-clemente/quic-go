@@ -3719,6 +3719,22 @@ func TestConnectionPathChallengeTrackingLimit(t *testing.T) {
 	require.NoError(t, tc.conn.handlePathChallengeFrame(&wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}}, path.id, monotime.Now()))
 }
 
+func TestConnectionMigrationTransportWithSmallerMaxUDPPayloadSize(t *testing.T) {
+	tc := newClientTestConnection(t, nil, nil, false, connectionOptHandshakeConfirmed())
+	require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
+		InitialSourceConnectionID:       tc.destConnID,
+		OriginalDestinationConnectionID: tc.destConnID,
+	}))
+	tr := &Transport{
+		Conn:              newUDPConnLocalhost(t),
+		StatelessResetKey: &StatelessResetKey{},
+		MaxUDPPayloadSize: 1300,
+	}
+	defer tr.Close()
+	_, err := tc.conn.AddPath(tr)
+	require.EqualError(t, err, "the Transport's MaxUDPPayloadSize (1300) is smaller than the max_udp_payload_size sent to the peer (1452)")
+}
+
 func TestConnectionMigration(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		testConnectionMigration(t, false)

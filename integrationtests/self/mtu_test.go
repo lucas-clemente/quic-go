@@ -271,3 +271,41 @@ func TestMaxUDPPayloadSizeEnforcement(t *testing.T) {
 		require.ErrorAs(t, err, &idleTimeoutErr)
 	})
 }
+
+// The peer's max_udp_payload_size caps the packets we send, even when it's
+// smaller than the configured InitialPacketSize.
+func TestMaxUDPPayloadSizeBelowPeerInitialPacketSize(t *testing.T) {
+	const maxUDPPayloadSize = protocol.MinInitialPacketSize
+
+	ln, err := quic.Listen(newUDPConnLocalhost(t), getTLSConfig(), getQuicConfig(&quic.Config{
+		InitialPacketSize: 1400,
+	}))
+	require.NoError(t, err)
+	defer ln.Close()
+
+	client := &quic.Transport{Conn: newUDPConnLocalhost(t), MaxUDPPayloadSize: maxUDPPayloadSize}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := client.Dial(ctx, ln.Addr(), getTLSClientConfig(), getQuicConfig(&quic.Config{
+		HandshakeIdleTimeout: scaleDuration(time.Second),
+	}))
+	require.NoError(t, err)
+	defer conn.CloseWithError(0, "")
+
+	sconn, err := ln.Accept(ctx)
+	require.NoError(t, err)
+	defer sconn.CloseWithError(0, "")
+	str, err := sconn.OpenUniStream()
+	require.NoError(t, err)
+	data := bytes.Repeat([]byte{'a'}, 10_000)
+	_, err = str.Write(data)
+	require.NoError(t, err)
+	require.NoError(t, str.Close())
+
+	rstr, err := conn.AcceptUniStream(ctx)
+	require.NoError(t, err)
+	got, err := io.ReadAll(rstr)
+	require.NoError(t, err)
+	require.Equal(t, data, got)
+}

@@ -3719,6 +3719,35 @@ func TestConnectionPathChallengeTrackingLimit(t *testing.T) {
 	require.NoError(t, tc.conn.handlePathChallengeFrame(&wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}}, path.id, monotime.Now()))
 }
 
+func TestConnectionDatagramSizeCappedAtPeerMaxUDPPayloadSize(t *testing.T) {
+	const peerMaxUDPPayloadSize = protocol.MinInitialPacketSize
+	maxPayloadSize := estimateMaxPayloadSize(peerMaxUDPPayloadSize)
+	tooLarge := make([]byte, maxPayloadSize+1)
+	config := func() *Config {
+		return &Config{InitialPacketSize: 1400, EnableDatagrams: true, DisablePathMTUDiscovery: true}
+	}
+	params := func(tc *testConnection) *wire.TransportParameters {
+		return &wire.TransportParameters{
+			InitialSourceConnectionID:       tc.destConnID,
+			OriginalDestinationConnectionID: tc.destConnID,
+			MaxUDPPayloadSize:               peerMaxUDPPayloadSize,
+			MaxDatagramFrameSize:            16383,
+		}
+	}
+
+	t.Run("received", func(t *testing.T) {
+		tc := newClientTestConnection(t, nil, config(), false, connectionOptHandshakeConfirmed())
+		require.NoError(t, tc.conn.handleTransportParameters(params(tc)))
+		require.Equal(t, &DatagramTooLargeError{MaxDatagramPayloadSize: int64(maxPayloadSize)}, tc.conn.SendDatagram(tooLarge))
+	})
+
+	t.Run("restored for 0-RTT", func(t *testing.T) {
+		tc := newClientTestConnection(t, nil, config(), true)
+		tc.conn.restoreTransportParameters(params(tc))
+		require.Equal(t, &DatagramTooLargeError{MaxDatagramPayloadSize: int64(maxPayloadSize)}, tc.conn.SendDatagram(tooLarge))
+	})
+}
+
 func TestConnectionMigrationTransportWithSmallerMaxUDPPayloadSize(t *testing.T) {
 	tc := newClientTestConnection(t, nil, nil, false, connectionOptHandshakeConfirmed())
 	require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{

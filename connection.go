@@ -2475,6 +2475,7 @@ func (c *Conn) restoreTransportParameters(params *wire.TransportParameters) {
 	}
 
 	c.peerParams.Store(params)
+	c.capMaxPayloadSizeEstimate()
 	c.packer.SetMaxDatagramFrameSize(params.MaxDatagramFrameSize)
 	// Connection IDs are issued when the handshake completes, since 0-RTT might be rejected.
 	c.framer.UpdateSendWindow(params.InitialMaxData)
@@ -2493,6 +2494,7 @@ func (c *Conn) handleTransportParameters(params *wire.TransportParameters) error
 	}
 
 	c.peerParams.Store(params)
+	c.capMaxPayloadSizeEstimate()
 	c.packer.SetMaxDatagramFrameSize(params.MaxDatagramFrameSize)
 	// On the client side we have to wait for handshake completion.
 	// During a 0-RTT connection, we are only allowed to use the new transport parameters for 1-RTT packets.
@@ -2981,9 +2983,9 @@ func (c *Conn) sendPackedCoalescedPacket(packet *coalescedPacket, ecn protocol.E
 	if packetSize >= initialPacketSize {
 		if err != nil {
 			initialPacketSize = protocol.MinInitialPacketSize
-			c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(protocol.MinInitialPacketSize)))
 			c.sentPacketHandler.SetMaxDatagramSize(protocol.MinInitialPacketSize)
 		}
+		c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))
 		c.mtuDiscoverer = newMTUDiscoverer(c.rttStats, initialPacketSize, c.maxMTU(), c.qlogger)
 	}
 	return nil
@@ -3019,6 +3021,14 @@ func (c *Conn) maxPacketSize() protocol.ByteCount {
 		return c.initialPacketSize()
 	}
 	return c.mtuDiscoverer.CurrentSize()
+}
+
+// capMaxPayloadSizeEstimate lowers the DATAGRAM payload size estimate when the
+// peer's max_udp_payload_size caps the packet size below the size we started with.
+func (c *Conn) capMaxPayloadSizeEstimate() {
+	if maxPayloadSize := estimateMaxPayloadSize(c.maxMTU()); maxPayloadSize < protocol.ByteCount(c.maxPayloadSizeEstimate.Load()) {
+		c.maxPayloadSizeEstimate.Store(uint32(maxPayloadSize))
+	}
 }
 
 // initialPacketSize is the configured Initial packet size,

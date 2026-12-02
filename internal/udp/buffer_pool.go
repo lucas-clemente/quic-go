@@ -110,6 +110,19 @@ func GetPacketBufferWithSize(size protocol.ByteCount) *PacketBuffer {
 	return getBuffer(getPool(size))
 }
 
+// shrink copies a received packet of up to protocol.MaxPacketBufferSize bytes
+// out of a larger buffer, so that queued packets don't hold on to large buffers.
+func shrink(buffer *PacketBuffer, n int) *PacketBuffer {
+	if buffer.Cap() <= protocol.MaxPacketBufferSize || n > protocol.MaxPacketBufferSize {
+		buffer.Data = buffer.Data[:n]
+		return buffer
+	}
+	small := GetPacketBuffer()
+	small.Data = append(small.Data, buffer.Data[:n]...)
+	buffer.Release()
+	return small
+}
+
 func init() {
 	bufferPool.New = func() any {
 		return &PacketBuffer{Data: make([]byte, 0, protocol.MaxPacketBufferSize)}

@@ -139,12 +139,14 @@ func (c *basicConn) ReadPacket() (Packet, error) {
 	buffer.Data = buffer.Data[:c.maxPacketSize]
 	n, addr, err := c.ReadFrom(buffer.Data)
 	if err != nil {
+		buffer.Release()
 		return Packet{}, err
 	}
+	buffer = shrink(buffer, n)
 	return Packet{
 		RemoteAddr: addr,
 		RcvTime:    monotime.Now(),
-		Data:       buffer.Data[:n],
+		Data:       buffer.Data,
 		Buffer:     buffer,
 	}, nil
 }

@@ -116,3 +116,44 @@ func TestWrapSyscallConnError(t *testing.T) {
 	_, err := Wrap(&faultySyscallConn{PacketConn: newUDPConnLocalhost(t)}, protocol.MaxPacketBufferSize)
 	require.ErrorIs(t, err, assert.AnError)
 }
+
+func TestReadLargePackets(t *testing.T) {
+	t.Run("basic conn", func(t *testing.T) {
+		// a net.PacketConn that's not a net.UDPConn is wrapped in a basicConn
+		testReadLargePackets(t, func(c *net.UDPConn) net.PacketConn { return &packetConn{PacketConn: c} })
+	})
+	t.Run("UDP conn", func(t *testing.T) {
+		testReadLargePackets(t, func(c *net.UDPConn) net.PacketConn { return c })
+	})
+}
+
+func testReadLargePackets(t *testing.T, wrap func(*net.UDPConn) net.PacketConn) {
+	conn, err := Wrap(wrap(newUDPConnLocalhost(t)), 9000)
+	require.NoError(t, err)
+	peer := newUDPConnLocalhost(t)
+
+	for _, size := range []int{100, protocol.MaxPacketBufferSize, protocol.MaxPacketBufferSize + 1, 9000, 9001} {
+		if size > 9000 && runtime.GOOS == "windows" {
+			continue // Windows returns WSAEMSGSIZE instead of truncating the packet
+		}
+		data := make([]byte, size)
+		data[size-1] = 42
+		_, err := peer.WriteTo(data, conn.LocalAddr())
+		require.NoError(t, err)
+		p, err := conn.ReadPacket()
+		require.NoError(t, err)
+		if size > 9000 {
+			// larger packets are truncated
+			require.Len(t, p.Data, 9000)
+		} else {
+			require.Equal(t, data, p.Data)
+		}
+		// small packets are copied to small buffers
+		if size <= protocol.MaxPacketBufferSize {
+			require.Equal(t, protocol.ByteCount(protocol.MaxPacketBufferSize), p.Buffer.Cap())
+		} else {
+			require.Equal(t, protocol.ByteCount(9000), p.Buffer.Cap())
+		}
+		p.Buffer.Release()
+	}
+}

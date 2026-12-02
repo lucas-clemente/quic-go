@@ -163,14 +163,14 @@ func (c *oobConn) ReadPacket() (Packet, error) {
 	}
 
 	msg := c.messages[c.readPos]
-	buffer := c.buffers[c.readPos]
+	buffer := shrink(c.buffers[c.readPos], msg.N)
 	c.readPos++
 
 	data := msg.OOB[:msg.NN]
 	p := Packet{
 		RemoteAddr: msg.Addr,
 		RcvTime:    monotime.Now(),
-		Data:       msg.Buffers[0][:msg.N],
+		Data:       buffer.Data,
 		Buffer:     buffer,
 	}
 	for len(data) > 0 {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -335,4 +336,88 @@ func TestAddPathMaxUDPPayloadSize(t *testing.T) {
 	defer tr3.Close()
 	_, err = conn.AddPath(tr3)
 	require.NoError(t, err)
+}
+
+func TestPathMTUDiscoveryJumboPacketsBottleneck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const rtt = 5 * time.Millisecond
+		// the client's link to the server supports jumbo packets, but not 9000 bytes
+		const mtu = 4000
+
+		clientAddr := &net.UDPAddr{IP: net.ParseIP("1.0.0.1"), Port: 9001}
+		serverAddr := &net.UDPAddr{IP: net.ParseIP("1.0.0.2"), Port: 9002}
+		n := &simnet.Simnet{Router: &simnet.PerfectRouter{}}
+		clientPacketConn := n.NewEndpoint(clientAddr, simnet.NodeBiDiLinkSettings{
+			Latency:  rtt / 2,
+			Uplink:   simnet.LinkSettings{MTU: mtu},
+			Downlink: simnet.LinkSettings{MTU: 9000},
+		})
+		defer clientPacketConn.Close()
+		serverPacketConn := n.NewEndpoint(serverAddr, simnet.NodeBiDiLinkSettings{
+			Latency:  rtt / 2,
+			Uplink:   simnet.LinkSettings{MTU: 9000},
+			Downlink: simnet.LinkSettings{MTU: 9000},
+		})
+		defer serverPacketConn.Close()
+		defer n.Close()
+
+		serverTr := &quic.Transport{Conn: serverPacketConn, MaxUDPPayloadSize: 9000}
+		defer serverTr.Close()
+		ln, err := serverTr.Listen(getTLSConfig(), getQuicConfig(nil))
+		require.NoError(t, err)
+		defer ln.Close()
+
+		var clientEvents events.Recorder
+		clientTr := &quic.Transport{Conn: clientPacketConn, MaxUDPPayloadSize: 9000}
+		defer clientTr.Close()
+		conn, err := clientTr.Dial(
+			context.Background(),
+			serverAddr,
+			getTLSClientConfig(),
+			getQuicConfig(&quic.Config{Tracer: newTracer(&clientEvents)}),
+		)
+		require.NoError(t, err)
+		defer conn.CloseWithError(0, "")
+
+		serverConn, err := ln.Accept(context.Background())
+		require.NoError(t, err)
+		defer serverConn.CloseWithError(0, "")
+
+		go func() {
+			for {
+				str, err := serverConn.AcceptStream(context.Background())
+				if err != nil {
+					return
+				}
+				go func() {
+					defer str.Close()
+					io.Copy(str, str)
+				}()
+			}
+		}()
+
+		// Transfer data long enough for Path MTU Discovery to finish.
+		// Probe packets are sent every 5 RTTs.
+		start := time.Now()
+		for time.Since(start) < 200*rtt {
+			str, err := conn.OpenStream()
+			require.NoError(t, err)
+			_, err = str.Write(PRData)
+			require.NoError(t, err)
+			require.NoError(t, str.Close())
+			data, err := io.ReadAll(str)
+			require.NoError(t, err)
+			require.Equal(t, PRData, data)
+		}
+
+		var mtus []int
+		for _, ev := range clientEvents.Events(qlog.MTUUpdated{}) {
+			mtus = append(mtus, ev.(qlog.MTUUpdated).Value)
+		}
+		require.NotEmpty(t, mtus)
+		t.Logf("client MTUs: %v", mtus)
+		clientMTU := slices.Max(mtus)
+		require.LessOrEqual(t, clientMTU, mtu)
+		require.GreaterOrEqual(t, clientMTU, mtu-25)
+	})
 }

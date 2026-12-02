@@ -234,8 +234,14 @@ func (c *SimConn) ReadPacket() (udp.Packet, error) {
 	if err != nil {
 		return udp.Packet{}, err
 	}
+	// The links drop packets larger than their MTU.
+	// Packets larger than the Transport's MaxUDPPayloadSize are not dropped.
 	buf := udp.GetPacketBuffer()
-	buf.Data = buf.Data[:protocol.MaxPacketBufferSize]
+	if len(pkt.Data) > protocol.MaxPacketBufferSize {
+		buf.Release()
+		buf = udp.GetPacketBufferWithSize(protocol.MaxUDPPayloadSize)
+	}
+	buf.Data = buf.Data[:cap(buf.Data)]
 	n := copy(buf.Data, pkt.Data)
 	return udp.Packet{
 		Buffer:     buf,

@@ -15,7 +15,7 @@ func TestBufferPoolSizes(t *testing.T) {
 	buf1.Data = append(buf1.Data, []byte("foobar")...)
 	require.Equal(t, protocol.ByteCount(6), buf1.Len())
 
-	buf2 := GetLargePacketBuffer()
+	buf2 := GetPacketBufferWithSize(protocol.MaxLargePacketBufferSize)
 	require.Equal(t, protocol.MaxLargePacketBufferSize, cap(buf2.Data))
 	require.Zero(t, buf2.Len())
 }
@@ -27,7 +27,7 @@ func TestBufferPoolRelease(t *testing.T) {
 	require.PanicsWithValue(t, "negative packetBuffer refCount", func() { buf1.Release() })
 
 	// panics if wrong-sized buffers are passed
-	buf2 := GetLargePacketBuffer()
+	buf2 := GetPacketBufferWithSize(protocol.MaxLargePacketBufferSize)
 	buf2.Data = make([]byte, 10) // replace the underlying slice
 	require.PanicsWithValue(t, "putPacketBuffer called with packet of wrong size!", func() { buf2.Release() })
 }
@@ -64,6 +64,6 @@ func TestBufferPoolOtherSizes(t *testing.T) {
 
 	// buffers of a size that no pool was created for can't be released
 	buf = GetPacketBufferWithSize(9000)
-	buf.Data = make([]byte, 0, 9001)
+	buf.Data = make([]byte, 0, 12345)
 	require.PanicsWithValue(t, "putPacketBuffer called with packet of wrong size!", func() { buf.Release() })
 }

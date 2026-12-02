@@ -102,9 +102,6 @@ func getBuffer(pool *sync.Pool) *PacketBuffer {
 // GetPacketBuffer returns a buffer of protocol.MaxPacketBufferSize bytes.
 func GetPacketBuffer() *PacketBuffer { return getBuffer(&bufferPool) }
 
-// GetLargePacketBuffer returns a buffer of protocol.MaxLargePacketBufferSize bytes.
-func GetLargePacketBuffer() *PacketBuffer { return getBuffer(&largeBufferPool) }
-
 // GetPacketBufferWithSize returns a buffer with a capacity of size bytes.
 func GetPacketBufferWithSize(size protocol.ByteCount) *PacketBuffer {
 	return getBuffer(getPool(size))

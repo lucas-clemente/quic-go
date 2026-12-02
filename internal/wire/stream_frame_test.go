@@ -253,15 +253,15 @@ func TestStreamMaxDataLength(t *testing.T) {
 }
 
 func TestStreamMaxDataLengthWithDataLenPresent(t *testing.T) {
-	const maxSize = 3000
+	const maxSize = 20000
 	data := make([]byte, maxSize)
 	f := &StreamFrame{
 		StreamID:       0x1337,
 		Offset:         0xdeadbeef,
 		DataLenPresent: true,
 	}
-	var frameOneByteTooSmallCounter int
-	for i := 1; i < 3000; i++ {
+	var frameTooSmallCounter int
+	for i := 1; i < maxSize; i++ {
 		f.Data = nil
 		maxDataLen := f.MaxDataLen(protocol.ByteCount(i), protocol.Version1)
 		if maxDataLen == 0 { // 0 means that no valid STREAM frame can be written
@@ -275,16 +275,15 @@ func TestStreamMaxDataLengthWithDataLenPresent(t *testing.T) {
 		f.Data = data[:int(maxDataLen)]
 		b, err := f.Append(nil, protocol.Version1)
 		require.NoError(t, err)
-		// There's *one* pathological case, where a data length of x can be encoded into 1 byte
-		// but a data lengths of x+1 needs 2 bytes
-		// In that case, it's impossible to create a STREAM frame of the desired size
-		if len(b) == i-1 {
-			frameOneByteTooSmallCounter++
-			continue
+		// At the sizes where the varint encoding of the data length becomes longer
+		// (64 and 16384 bytes), the frame can be 1 or 2 bytes smaller than the desired size.
+		require.LessOrEqual(t, len(b), i)
+		if len(b) < i {
+			require.GreaterOrEqual(t, len(b), i-2)
+			frameTooSmallCounter++
 		}
-		require.Len(t, b, i)
 	}
-	require.Equal(t, 1, frameOneByteTooSmallCounter)
+	require.Equal(t, 4, frameTooSmallCounter)
 }
 
 func TestStreamSplitting(t *testing.T) {

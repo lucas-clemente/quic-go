@@ -206,6 +206,10 @@ func TestPathMTUDiscoveryJumboPackets(t *testing.T) {
 		// the client's MTU is limited by the server's max_udp_payload_size
 		testPathMTUDiscoveryJumboPackets(t, 9000, 9000, 9000)
 	})
+	t.Run("larger than 16 KiB", func(t *testing.T) {
+		// the length of STREAM frames takes 4 bytes to encode
+		testPathMTUDiscoveryJumboPackets(t, 30000, 30000, 30000)
+	})
 	t.Run("server with the default", func(t *testing.T) {
 		testPathMTUDiscoveryJumboPackets(t, 9000, 0, protocol.MaxPacketBufferSize)
 	})

@@ -146,8 +146,9 @@ func (f *StreamFrame) MaxDataLen(maxSize protocol.ByteCount, _ protocol.Version)
 		return 0
 	}
 	maxDataLen := maxSize - headerLen
-	if f.DataLenPresent && quicvarint.Len(uint64(maxDataLen)) != 1 {
-		maxDataLen--
+	if f.DataLenPresent {
+		// The length might need more than the 1 byte assumed above.
+		maxDataLen -= protocol.ByteCount(quicvarint.Len(uint64(maxDataLen)) - 1)
 	}
 	return maxDataLen
 }

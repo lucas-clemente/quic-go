@@ -59,9 +59,8 @@ func (f *CryptoFrame) MaxDataLen(maxSize protocol.ByteCount) protocol.ByteCount 
 		return 0
 	}
 	maxDataLen := maxSize - headerLen
-	if quicvarint.Len(uint64(maxDataLen)) != 1 {
-		maxDataLen--
-	}
+	// The length might need more than the 1 byte assumed above.
+	maxDataLen -= protocol.ByteCount(quicvarint.Len(uint64(maxDataLen)) - 1)
 	return maxDataLen
 }
 

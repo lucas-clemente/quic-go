@@ -1,6 +1,8 @@
 package quic
 
 import (
+	"slices"
+
 	"github.com/quic-go/quic-go/internal/ackhandler"
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
@@ -88,6 +90,13 @@ type mtuFinder struct {
 	// on initialization, we treat the maximum size as the first "lost" packet
 	lost             [maxLostMTUProbes]protocol.ByteCount
 	lastProbeWasLost bool
+	// If the maximum is larger than protocol.MaxPacketBufferSize, the first probe packet
+	// is protocol.MaxPacketBufferSize bytes. If it is acknowledged, we search up to nextMax.
+	// Otherwise, we search up to protocol.MaxPacketBufferSize, as with the default maximum,
+	// since most paths don't support larger packets. If that search ends close to
+	// protocol.MaxPacketBufferSize, we probe it again, until maxLostMTUProbes were lost.
+	nextMax              protocol.ByteCount
+	lostDefaultMaxProbes int
 
 	// The generation is used to ignore ACKs / losses for probe packets sent before a reset.
 	// Resets happen when the connection is migrated to a new path.
@@ -113,6 +122,12 @@ func newMTUDiscoverer(
 
 func (f *mtuFinder) init(start, max protocol.ByteCount) {
 	f.min = start
+	f.nextMax = protocol.InvalidByteCount
+	f.lostDefaultMaxProbes = 0
+	if start < protocol.MaxPacketBufferSize && max > protocol.MaxPacketBufferSize {
+		f.nextMax = max
+		max = protocol.MaxPacketBufferSize
+	}
 	for i := range f.lost {
 		if i == 0 {
 			f.lost[i] = max
@@ -123,7 +138,20 @@ func (f *mtuFinder) init(start, max protocol.ByteCount) {
 }
 
 func (f *mtuFinder) done() bool {
+	return f.searchDone() && !f.shouldProbeDefaultMax()
+}
+
+func (f *mtuFinder) searchDone() bool {
 	return f.max()-f.min <= maxMTUDiff+1
+}
+
+// shouldProbeDefaultMax says if a probe packet of protocol.MaxPacketBufferSize bytes
+// should be sent, to find out if the path supports packets larger than that.
+func (f *mtuFinder) shouldProbeDefaultMax() bool {
+	if f.nextMax == protocol.InvalidByteCount || !slices.Contains(f.lost[:], protocol.MaxPacketBufferSize) {
+		return false
+	}
+	return f.lostDefaultMaxProbes == 0 || f.searchDone()
 }
 
 func (f *mtuFinder) max() protocol.ByteCount {
@@ -151,7 +179,9 @@ func (f *mtuFinder) ShouldSendProbe(now monotime.Time) bool {
 
 func (f *mtuFinder) GetPing(now monotime.Time) (ackhandler.Frame, protocol.ByteCount) {
 	var size protocol.ByteCount
-	if f.lastProbeWasLost {
+	if f.shouldProbeDefaultMax() {
+		size = protocol.MaxPacketBufferSize
+	} else if f.lastProbeWasLost {
 		size = (f.min + f.lost[0]) / 2
 	} else {
 		size = (f.min + f.max()) / 2
@@ -195,6 +225,14 @@ func (h *mtuFinderAckHandler) OnAcked(wire.Frame) {
 	h.inFlight = protocol.InvalidByteCount
 	h.min = size
 	h.lastProbeWasLost = false
+	if size == protocol.MaxPacketBufferSize && h.nextMax != protocol.InvalidByteCount {
+		// The path supports packets larger than protocol.MaxPacketBufferSize: continue up to nextMax.
+		h.lost = [maxLostMTUProbes]protocol.ByteCount{h.nextMax}
+		for i := 1; i < len(h.lost); i++ {
+			h.lost[i] = protocol.InvalidByteCount
+		}
+		h.nextMax = protocol.InvalidByteCount
+	}
 	// remove all values smaller than size from the lost array
 	var j int
 	for i, v := range h.lost {
@@ -231,6 +269,14 @@ func (h *mtuFinderAckHandler) OnLost(wire.Frame) {
 	}
 	h.lastProbeWasLost = true
 	h.inFlight = protocol.InvalidByteCount
+	if size == protocol.MaxPacketBufferSize && h.nextMax != protocol.InvalidByteCount {
+		h.lostDefaultMaxProbes++
+		if h.lostDefaultMaxProbes >= maxLostMTUProbes {
+			// The path doesn't support packets larger than protocol.MaxPacketBufferSize.
+			h.nextMax = protocol.InvalidByteCount
+		}
+		return
+	}
 	for i, v := range h.lost {
 		if size < v {
 			copy(h.lost[i+1:], h.lost[i:])

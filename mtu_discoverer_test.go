@@ -42,27 +42,27 @@ func TestMTUDiscovererAckAndLoss(t *testing.T) {
 	const rtt = 200 * time.Millisecond
 	rttStats := utils.NewRTTStats()
 	rttStats.UpdateRTT(rtt, 0)
-	d := newMTUDiscoverer(rttStats, 1000, 2000, nil)
+	d := newMTUDiscoverer(rttStats, 500, 1400, nil)
 	now := monotime.Now()
 	ping, size := d.GetPing(now)
-	require.Equal(t, protocol.ByteCount(1500), size)
+	require.Equal(t, protocol.ByteCount(950), size)
 	// the MTU is reduced if the frame is lost
 	ping.Handler.OnLost(ping.Frame)
-	require.Equal(t, protocol.ByteCount(1000), d.CurrentSize()) // no change to the MTU yet
+	require.Equal(t, protocol.ByteCount(500), d.CurrentSize()) // no change to the MTU yet
 
 	now = now.Add(5 * rtt)
 	require.True(t, d.ShouldSendProbe(now))
 	ping, size = d.GetPing(now)
-	require.Equal(t, protocol.ByteCount(1250), size)
+	require.Equal(t, protocol.ByteCount(725), size)
 	ping.Handler.OnAcked(ping.Frame)
-	require.Equal(t, protocol.ByteCount(1250), d.CurrentSize()) // the MTU is increased
+	require.Equal(t, protocol.ByteCount(725), d.CurrentSize()) // the MTU is increased
 
-	// Even though the 1500 byte MTU probe packet was lost, we try again with a higher MTU.
+	// Even though the 950 byte MTU probe packet was lost, we try again with a higher MTU.
 	// This protects against regular (non-MTU-related) packet loss.
 	now = now.Add(5 * rtt)
 	require.True(t, d.ShouldSendProbe(now))
 	ping, size = d.GetPing(now)
-	require.Greater(t, size, protocol.ByteCount(1500))
+	require.Greater(t, size, protocol.ByteCount(950))
 	ping.Handler.OnAcked(ping.Frame)
 	require.Equal(t, size, d.CurrentSize())
 
@@ -79,7 +79,7 @@ func TestMTUDiscovererAckAndLoss(t *testing.T) {
 		require.Less(t, steps, 10)
 		now = now.Add(5 * rtt)
 	}
-	require.Less(t, 2000-maxMTUDiff, size)
+	require.Less(t, 1400-maxMTUDiff, size)
 }
 
 func TestMTUDiscovererMTUDiscovery(t *testing.T) {
@@ -242,4 +242,80 @@ func testMTUDiscovererReset(t *testing.T, ackLastProbe bool) {
 	// the next probe should be sent after 5 RTTs
 	require.False(t, d.ShouldSendProbe(now.Add(5*rtt).Add(-time.Microsecond)))
 	require.True(t, d.ShouldSendProbe(now.Add(5*rtt)))
+}
+
+func TestMTUDiscovererJumboPackets(t *testing.T) {
+	const rtt = 100 * time.Millisecond
+	discover := func(max, realMTU protocol.ByteCount) (protocol.ByteCount, []protocol.ByteCount) {
+		rttStats := utils.NewRTTStats()
+		rttStats.UpdateRTT(rtt, 0)
+		d := newMTUDiscoverer(rttStats, 1280, max, nil)
+		now := monotime.Now()
+		d.Start(now)
+		now = now.Add(mtuProbeDelay * rtt)
+		var probes []protocol.ByteCount
+		for d.ShouldSendProbe(now) {
+			require.Less(t, len(probes), 25, fmt.Sprintf("too many iterations: %v", probes))
+			ping, size := d.GetPing(now)
+			probes = append(probes, size)
+			if size <= realMTU {
+				ping.Handler.OnAcked(ping.Frame)
+			} else {
+				ping.Handler.OnLost(ping.Frame)
+			}
+			now = now.Add(mtuProbeDelay * rtt)
+		}
+		return d.CurrentSize(), probes
+	}
+
+	for _, realMTU := range []protocol.ByteCount{1300, 1400, 1440} {
+		t.Run(fmt.Sprintf("MTU %d", realMTU), func(t *testing.T) {
+			// The first probe packet is protocol.MaxPacketBufferSize bytes.
+			// On paths that don't support it, the same probe packets are sent as with the default maximum.
+			// If the search ends close to protocol.MaxPacketBufferSize,
+			// probe packets of protocol.MaxPacketBufferSize bytes are sent until maxLostMTUProbes are lost.
+			mtu, probes := discover(9000, realMTU)
+			expectedMTU, expectedProbes := discover(protocol.MaxPacketBufferSize, realMTU)
+			t.Logf("probes sent (%d): %v", len(probes), probes)
+			require.Equal(t, protocol.ByteCount(protocol.MaxPacketBufferSize), probes[0])
+			probes = probes[1:]
+			if len(probes) > len(expectedProbes) {
+				for range maxLostMTUProbes - 1 {
+					expectedProbes = append(expectedProbes, protocol.MaxPacketBufferSize)
+				}
+			}
+			require.Equal(t, expectedProbes, probes)
+			require.Equal(t, expectedMTU, mtu)
+		})
+	}
+
+	for _, realMTU := range []protocol.ByteCount{1500, 4000, 8999, 9000, 20000} {
+		t.Run(fmt.Sprintf("MTU %d", realMTU), func(t *testing.T) {
+			mtu, probes := discover(9000, realMTU)
+			t.Logf("probes sent (%d): %v", len(probes), probes)
+			// the first probe packet is protocol.MaxPacketBufferSize bytes,
+			// and the second one is already larger
+			require.Equal(t, protocol.ByteCount(protocol.MaxPacketBufferSize), probes[0])
+			require.Greater(t, probes[1], protocol.ByteCount(protocol.MaxPacketBufferSize))
+			require.LessOrEqual(t, mtu, min(realMTU, 9000))
+			require.GreaterOrEqual(t, mtu, min(realMTU, 9000)-maxMTUDiff)
+		})
+	}
+}
+
+func TestMTUDiscovererJumboPacketsStartCloseToDefaultMax(t *testing.T) {
+	rttStats := utils.NewRTTStats()
+	rttStats.UpdateRTT(100*time.Millisecond, 0)
+	d := newMTUDiscoverer(rttStats, protocol.MaxPacketBufferSize-10, 9000, nil)
+	now := monotime.Now()
+	d.Start(now)
+	now = now.Add(mtuProbeDelay * 100 * time.Millisecond)
+	require.True(t, d.ShouldSendProbe(now))
+	ping, size := d.GetPing(now)
+	require.Equal(t, protocol.ByteCount(protocol.MaxPacketBufferSize), size)
+	ping.Handler.OnAcked(ping.Frame)
+	now = now.Add(mtuProbeDelay * 100 * time.Millisecond)
+	require.True(t, d.ShouldSendProbe(now))
+	_, size = d.GetPing(now)
+	require.Greater(t, size, protocol.ByteCount(protocol.MaxPacketBufferSize))
 }

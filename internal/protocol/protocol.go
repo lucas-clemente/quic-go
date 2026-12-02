@@ -105,7 +105,7 @@ const InvalidByteCount ByteCount = -1
 // A StatelessResetToken is a stateless reset token.
 type StatelessResetToken [16]byte
 
-// MaxPacketBufferSize is the default maximum packet size of any QUIC packet, based on
+// MaxPacketBufferSize is the default maximum size of QUIC packets, based on
 // ethernet's max size, minus the IP and UDP headers. IPv6 has a 40 byte header,
 // UDP adds an additional 8 bytes.  This is a total overhead of 48 bytes.
 // Ethernet's max packet size is 1500 bytes,  1500 - 48 = 1452.
@@ -119,13 +119,12 @@ const MaxLargePacketBufferSize = 20 * 1024
 // It is the largest maximum packet size that can be configured.
 const MaxUDPPayloadSize = 65507
 
-// LargePacketBufferSize is the size of the buffer used to send a GSO batch
-// of packets of up to maxPacketSize bytes.
+// LargePacketBufferSize is the size of a GSO batch of packets of maxPacketSize bytes.
 func LargePacketBufferSize(maxPacketSize ByteCount) ByteCount {
 	if maxPacketSize <= MaxPacketBufferSize {
 		return MaxLargePacketBufferSize
 	}
-	// A GSO batch is sent as a single UDP datagram.
+	// The kernel limits the size of the batch to the largest UDP payload.
 	return max(maxPacketSize, MaxUDPPayloadSize/maxPacketSize*maxPacketSize)
 }
 

@@ -2413,6 +2413,68 @@ func TestConnectionGSOBatch(t *testing.T) {
 	})
 }
 
+// With a MaxUDPPayloadSize larger than the default, GSO batches of small packets
+// are as large as with the default.
+func TestConnectionGSOBatchLargeMaxUDPPayloadSize(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		sph := mockackhandler.NewMockSentPacketHandler(mockCtrl)
+		tc := newServerTestConnection(t,
+			mockCtrl,
+			nil,
+			true,
+			connectionOptHandshakeConfirmed(),
+			connectionOptSentPacketHandler(sph),
+		)
+		tc.conn.maxUDPPayloadSize = 9000
+
+		sph.EXPECT().SendMode(gomock.Any()).Return(ackhandler.SendAny).AnyTimes()
+		sph.EXPECT().TimeUntilSend().AnyTimes()
+		sph.EXPECT().SentPacket(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+		sph.EXPECT().GetLossDetectionTimeout().AnyTimes()
+		sph.EXPECT().ECNMode(gomock.Any()).Return(protocol.ECT1).AnyTimes()
+
+		maxPacketSize := tc.conn.maxPacketSize()
+		require.Less(t, maxPacketSize, protocol.ByteCount(protocol.MaxPacketBufferSize))
+		const numPackets = 20
+		packetsPerBatch := int(protocol.MaxLargePacketBufferSize / maxPacketSize)
+		require.Less(t, packetsPerBatch, numPackets)
+		for i := range numPackets {
+			tc.packer.EXPECT().AppendPacket(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(buffer *udp.PacketBuffer, _ protocol.ByteCount, _ monotime.Time, _ protocol.Version) (shortHeaderPacket, error) {
+					buffer.Data = append(buffer.Data, make([]byte, maxPacketSize)...)
+					return shortHeaderPacket{PacketNumber: protocol.PacketNumber(i)}, nil
+				},
+			)
+		}
+		tc.packer.EXPECT().AppendPacket(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(shortHeaderPacket{}, errNothingToPack)
+		var batchSizes []int
+		tc.sendConn.EXPECT().Write(gomock.Any(), uint16(maxPacketSize), protocol.ECT1).DoAndReturn(
+			func(b []byte, _ uint16, _ protocol.ECN) error {
+				batchSizes = append(batchSizes, len(b)/int(maxPacketSize))
+				return nil
+			},
+		).Times(2)
+
+		errChan := make(chan error, 1)
+		go func() { errChan <- tc.conn.run() }()
+		tc.conn.scheduleSending()
+		synctest.Wait()
+		require.Equal(t, []int{packetsPerBatch, numPackets - packetsPerBatch}, batchSizes)
+
+		// test teardown
+		tc.connRunner.EXPECT().Remove(gomock.Any()).AnyTimes()
+		tc.conn.destroy(nil)
+		synctest.Wait()
+		select {
+		case err := <-errChan:
+			require.NoError(t, err)
+		default:
+			t.Fatal("should have timed out")
+		}
+	})
+}
+
 // Send a GSO batch, until a packet smaller than the maximum size is packed
 func TestConnectionGSOBatchPacketSize(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

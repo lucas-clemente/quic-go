@@ -175,7 +175,7 @@ retransmissions:
 				continue
 			}
 			// For the last STREAM frame, we'll remove the DataLen field later.
-			frameMaxLen := maxLen + protocol.ByteCount(quicvarint.Len(uint64(maxLen)))
+			frameMaxLen := maxLen + dataLenFieldLen(maxLen)
 			sf, hasMoreRetransmissions := str.popRetransmissionFrame(frameMaxLen, v)
 			if !hasMoreRetransmissions {
 				bucket.PopFront()
@@ -514,7 +514,7 @@ func (f *framer) popStreamFrame(
 	// For the last STREAM frame, we'll remove the DataLen field later.
 	// Therefore, we can pretend to have more bytes available when popping
 	// the STREAM frame (which will always have the DataLen set).
-	maxLen += protocol.ByteCount(quicvarint.Len(uint64(maxLen)))
+	maxLen += dataLenFieldLen(maxLen)
 	frame, blocked, state := str.popStreamFrame(maxLen, v)
 	switch state {
 	case sendStateIdle:
@@ -561,4 +561,11 @@ func (f *framer) Handle0RTTRejection() {
 		}
 	}
 	f.controlFrames = slices.Delete(f.controlFrames, j, len(f.controlFrames))
+}
+
+// dataLenFieldLen is the size of the DataLen field of a STREAM frame that fills maxLen bytes.
+// The header of a STREAM frame takes up to 17 bytes (type, stream ID and offset),
+// so the data is at least maxLen-19 bytes long, unless its length takes 1 byte.
+func dataLenFieldLen(maxLen protocol.ByteCount) protocol.ByteCount {
+	return protocol.ByteCount(quicvarint.Len(uint64(max(maxLen-19, 0))))
 }

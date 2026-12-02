@@ -2,6 +2,7 @@ package quic
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"math/rand/v2"
 	"testing"
@@ -813,4 +814,31 @@ func TestFramer0RTTRejection(t *testing.T) {
 	require.Contains(t, controlFrames, ackhandler.Frame{Frame: pc})
 	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ping})
 	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ncid})
+}
+
+// The DataLen field of the last STREAM frame in a packet is removed.
+// For packets larger than 16 KiB, it can take 2 or 4 bytes.
+func TestFramerLastStreamFrameDataLenAt16384(t *testing.T) {
+	for maxLen := protocol.ByteCount(16360); maxLen < 16400; maxLen++ {
+		const streamID protocol.StreamID = 0x1337
+		mockSender := NewMockStreamSender(gomock.NewController(t))
+		mockSender.EXPECT().onHasStreamData(gomock.Any(), gomock.Any()).AnyTimes()
+		mockSender.EXPECT().onHasStreamControlFrame(gomock.Any(), gomock.Any()).AnyTimes()
+		str := newSendStream(context.Background(), streamID, mockSender, newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount), false)
+		require.NoError(t, str.TryWriteAll(make([]byte, 100000)))
+		framer := newTestFramer()
+		framer.AddActiveStream(streamID, str)
+		for { // advance the offset beyond 16384
+			_, fs, _ := framer.AppendStreamFrames(nil, nil, 8000, protocol.Version1)
+			require.Len(t, fs, 1)
+			if fs[0].Frame.Offset+fs[0].Frame.DataLen() >= 1<<14 {
+				break
+			}
+		}
+		_, fs, length := framer.AppendStreamFrames(nil, nil, maxLen, protocol.Version1)
+		require.Len(t, fs, 1)
+		require.LessOrEqual(t, fs[0].Frame.Length(protocol.Version1), maxLen, "maxLen %d", maxLen)
+		require.Equal(t, length, fs[0].Frame.Length(protocol.Version1))
+		str.CancelWrite(0)
+	}
 }

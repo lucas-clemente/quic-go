@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -203,14 +204,16 @@ func TestPathMTUDiscovery(t *testing.T) {
 
 func TestPathMTUDiscoveryJumboPackets(t *testing.T) {
 	t.Run("both endpoints", func(t *testing.T) {
-		// the client's MTU is limited by the server's max_udp_payload_size
+		skipIfLoopbackMTUBelow(t, 9000)
 		testPathMTUDiscoveryJumboPackets(t, 9000, 9000, 9000)
 	})
 	t.Run("larger than 16 KiB", func(t *testing.T) {
 		// the length of STREAM frames takes 4 bytes to encode
+		skipIfLoopbackMTUBelow(t, 30000)
 		testPathMTUDiscoveryJumboPackets(t, 30000, 30000, 30000)
 	})
 	t.Run("server with the default", func(t *testing.T) {
+		// the client's MTU is limited by the server's max_udp_payload_size
 		testPathMTUDiscoveryJumboPackets(t, 9000, 0, protocol.MaxPacketBufferSize)
 	})
 	t.Run("client with the default", func(t *testing.T) {
@@ -218,8 +221,23 @@ func TestPathMTUDiscoveryJumboPackets(t *testing.T) {
 	})
 }
 
-func testPathMTUDiscoveryJumboPackets(t *testing.T, clientMax, serverMax, expectedMTU int) {
-	// the loopback interface supports packets much larger than 9000 bytes
+// skipIfLoopbackMTUBelow skips the test if the loopback interface
+// doesn't support UDP packets of the given size.
+func skipIfLoopbackMTUBelow(t *testing.T, size int) {
+	if runtime.GOOS == "windows" {
+		t.Skip("not tested on Windows")
+	}
+	ifaces, err := net.Interfaces()
+	require.NoError(t, err)
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagLoopback != 0 && iface.MTU >= size+28 { // IPv4 and UDP headers
+			return
+		}
+	}
+	t.Skipf("loopback interface doesn't support %d byte packets", size)
+}
+
+func testPathMTUDiscoveryJumboPackets(t *testing.T, clientMax, serverMax uint16, expectedMTU int) {
 	serverTr := &quic.Transport{Conn: newUDPConnLocalhost(t), MaxUDPPayloadSize: serverMax}
 	defer serverTr.Close()
 	ln, err := serverTr.Listen(getTLSConfig(), getQuicConfig(nil))
@@ -270,13 +288,15 @@ func testPathMTUDiscoveryJumboPackets(t *testing.T, clientMax, serverMax, expect
 		t.Fatal("timeout")
 	}
 
-	var sentParams []qlog.ParametersSet
+	// the transport parameters sent by the client, and received from the server
 	for _, ev := range eventRecorder.Events(qlog.ParametersSet{}) {
-		sentParams = append(sentParams, ev.(qlog.ParametersSet))
+		params := ev.(qlog.ParametersSet)
+		if params.Initiator == qlog.InitiatorLocal {
+			require.Equal(t, protocol.ByteCount(max(clientMax, protocol.MaxPacketBufferSize)), params.MaxUDPPayloadSize)
+		} else {
+			require.Equal(t, protocol.ByteCount(max(serverMax, protocol.MaxPacketBufferSize)), params.MaxUDPPayloadSize)
+		}
 	}
-	require.Len(t, sentParams, 2)
-	require.Equal(t, protocol.ByteCount(max(clientMax, protocol.MaxPacketBufferSize)), sentParams[0].MaxUDPPayloadSize)
-	require.Equal(t, protocol.ByteCount(max(serverMax, protocol.MaxPacketBufferSize)), sentParams[1].MaxUDPPayloadSize)
 
 	var mtu int
 	for _, ev := range eventRecorder.Events(qlog.MTUUpdated{}) {

@@ -803,15 +803,22 @@ func testTransportReplaceWithClosed(t *testing.T, local bool) {
 
 func TestTransportMaxUDPPayloadSize(t *testing.T) {
 	for _, tc := range []struct {
-		configured int
+		configured uint16
 		expected   protocol.ByteCount
 	}{
 		{configured: 0, expected: protocol.MaxPacketBufferSize},
 		{configured: 1200, expected: protocol.MaxPacketBufferSize},
+		{configured: protocol.MaxPacketBufferSize, expected: protocol.MaxPacketBufferSize},
 		{configured: 9000, expected: 9000},
-		{configured: 100_000, expected: protocol.MaxUDPPayloadSize},
+		{configured: protocol.MaxUDPPayloadSize, expected: protocol.MaxUDPPayloadSize},
+		{configured: 65535, expected: protocol.MaxUDPPayloadSize},
 	} {
-		tr := &Transport{MaxUDPPayloadSize: tc.configured}
-		require.Equal(t, tc.expected, tr.maxUDPPayloadSize(), "configured: %d", tc.configured)
+		tr := &Transport{Conn: newUDPConnLocalhost(t), MaxUDPPayloadSize: tc.configured}
+		require.NoError(t, tr.init(true))
+		require.Equal(t, tc.expected, tr.maxUDPPayloadSize, "configured: %d", tc.configured)
+		// changing the value after initialization has no effect
+		tr.MaxUDPPayloadSize = 0
+		require.Equal(t, tc.expected, tr.maxUDPPayloadSize)
+		require.NoError(t, tr.Close())
 	}
 }

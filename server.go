@@ -847,7 +847,7 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 		s.connIDGenerator,
 		s.statelessResetter,
 		config,
-		(*Transport)(s.tr).maxUDPPayloadSize(),
+		s.tr.maxUDPPayloadSize,
 		s.tlsConf,
 		s.tokenGenerator,
 		clientAddrVerified,

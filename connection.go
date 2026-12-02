@@ -3257,8 +3257,7 @@ func (c *Conn) getPathManager() *pathManagerOutgoing {
 
 // AddPath adds a path for connection migration.
 // It fails until the handshake completes.
-// It also fails if the Transport's MaxUDPPayloadSize is smaller than that of the
-// Transport the connection was dialed on.
+// It also fails if the Transport's MaxUDPPayloadSize is smaller than the connection's.
 func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	if c.perspective == protocol.PerspectiveServer {
 		return nil, errors.New("server cannot initiate connection migration")
@@ -3271,11 +3270,11 @@ func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	if c.peerParams.Load().DisableActiveMigration {
 		return nil, errors.New("server disabled connection migration")
 	}
-	if t.maxUDPPayloadSize() < c.maxUDPPayloadSize {
-		return nil, fmt.Errorf("transport's MaxUDPPayloadSize (%d) is smaller than the connection's (%d)", t.maxUDPPayloadSize(), c.maxUDPPayloadSize)
-	}
 	if err := t.init(false); err != nil {
 		return nil, err
+	}
+	if t.maxUDPPayloadSize < c.maxUDPPayloadSize {
+		return nil, fmt.Errorf("transport's MaxUDPPayloadSize (%d) is smaller than the connection's (%d)", t.maxUDPPayloadSize, c.maxUDPPayloadSize)
 	}
 	return c.getPathManager().NewPath(
 		t,

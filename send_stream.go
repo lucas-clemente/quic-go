@@ -498,6 +498,11 @@ func (s *SendStream) popNewStreamFrame(maxDataLen protocol.ByteCount) (_ *wire.S
 			f := s.newPooledStreamFrame(s.writeOffset, nextFrame.Data[:maxDataLen])
 			nextFrame.Data = nextFrame.Data[maxDataLen:]
 			nextFrame.Offset += maxDataLen
+			// With packets larger than protocol.MaxPacketBufferSize, the whole frame might fit.
+			if nextFrame.DataLen() == 0 {
+				s.signalWrite()
+				return f, s.dataForWriting != nil
+			}
 			if nextFrame.DataLen() <= protocol.MaxPacketBufferSize {
 				nextFrame = s.newPooledStreamFrame(nextFrame.Offset, nextFrame.Data)
 			}
@@ -515,7 +520,7 @@ func (s *SendStream) popNewStreamFrame(maxDataLen protocol.ByteCount) (_ *wire.S
 		return nextFrame, s.nextFrame != nil || s.dataForWriting != nil
 	}
 
-	f := wire.GetStreamFrame()
+	f := wire.GetStreamFrameWithCapacity(min(maxDataLen, protocol.ByteCount(len(s.dataForWriting))))
 	f.Fin = false
 	f.StreamID = s.streamID
 	f.Offset = s.writeOffset
@@ -528,7 +533,7 @@ func (s *SendStream) popNewStreamFrame(maxDataLen protocol.ByteCount) (_ *wire.S
 
 // newPooledStreamFrame returns a pooled STREAM frame holding a copy of data.
 func (s *SendStream) newPooledStreamFrame(offset protocol.ByteCount, data []byte) *wire.StreamFrame {
-	f := wire.GetStreamFrame()
+	f := wire.GetStreamFrameWithCapacity(protocol.ByteCount(len(data)))
 	f.StreamID = s.streamID
 	f.Offset = offset
 	f.DataLenPresent = true

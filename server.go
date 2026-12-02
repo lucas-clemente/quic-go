@@ -99,6 +99,7 @@ type baseServer struct {
 		ConnectionIDGenerator,
 		*statelessResetter,
 		*Config,
+		protocol.ByteCount, /* max UDP payload size */
 		*tls.Config,
 		*handshake.TokenGenerator,
 		bool, /* client address validated by an address validation token */
@@ -846,6 +847,7 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 		s.connIDGenerator,
 		s.statelessResetter,
 		config,
+		(*Transport)(s.tr).maxUDPPayloadSize(),
 		s.tlsConf,
 		s.tokenGenerator,
 		clientAddrVerified,

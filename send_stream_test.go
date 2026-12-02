@@ -424,6 +424,71 @@ func TestSendStreamLargeTryWriteAll(t *testing.T) {
 	}
 }
 
+func TestSendStreamTryWriteAllLargePackets(t *testing.T) {
+	const streamID protocol.StreamID = 42
+	mockCtrl := gomock.NewController(t)
+	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+	mockSender := NewMockStreamSender(mockCtrl)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+	// more than fits into a pooled STREAM frame, but less than fits into a jumbo packet
+	data := make([]byte, 3*protocol.MaxPacketBufferSize)
+	for i := range data {
+		data[i] = byte(i)
+	}
+
+	mockSender.EXPECT().onHasStreamData(streamID, str).AnyTimes()
+	require.NoError(t, str.TryWriteAll(data))
+	require.NoError(t, str.Close())
+
+	frame, _, state := str.popStreamFrame(9000, protocol.Version1)
+	require.NotNil(t, frame.Frame)
+	require.Equal(t, data, frame.Frame.Data)
+	require.True(t, frame.Frame.Fin)
+	require.Equal(t, sendStateIdle, state)
+	frame, _, _ = str.popStreamFrame(9000, protocol.Version1)
+	require.Nil(t, frame.Frame)
+}
+
+func TestSendStreamWriteLargePackets(t *testing.T) {
+	const streamID protocol.StreamID = 42
+	mockCtrl := gomock.NewController(t)
+	mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+	mockSender := NewMockStreamSender(mockCtrl)
+	str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+	mockSender.EXPECT().onHasStreamData(streamID, str).AnyTimes()
+
+	data := make([]byte, 100_000)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	errChan := make(chan error, 1)
+	go func() {
+		_, err := str.Write(data)
+		if err == nil {
+			err = str.Close()
+		}
+		errChan <- err
+	}()
+
+	var sent []byte
+	var fin bool
+	for !fin {
+		frame, _, _ := str.popStreamFrame(9000, protocol.Version1)
+		if frame.Frame == nil {
+			runtime.Gosched()
+			continue
+		}
+		require.LessOrEqual(t, frame.Frame.Length(protocol.Version1), protocol.ByteCount(9000))
+		require.Equal(t, protocol.ByteCount(len(sent)), frame.Frame.Offset)
+		sent = append(sent, frame.Frame.Data...)
+		fin = frame.Frame.Fin
+		frame.Frame.PutBack()
+	}
+	require.NoError(t, <-errChan)
+	require.Equal(t, data, sent)
+}
+
 func TestSendStreamTryWriteAllWhileSending(t *testing.T) {
 	const streamID protocol.StreamID = 42
 	mockCtrl := gomock.NewController(t)

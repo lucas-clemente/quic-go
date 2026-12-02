@@ -63,12 +63,11 @@ func ParseStreamFrame(b []byte, typ FrameType, _ protocol.Version) (*StreamFrame
 			frame.Data = make([]byte, dataLen)
 		}
 	} else {
-		frame = GetStreamFrame()
-		// The STREAM frame can't be larger than the StreamFrame we obtained from the buffer,
-		// since those StreamFrames have a buffer length of the maximum packet size.
-		if dataLen > uint64(cap(frame.Data)) {
+		// The STREAM frame can't be larger than the packet it was received in.
+		if dataLen > protocol.MaxUDPPayloadSize {
 			return nil, 0, io.EOF
 		}
+		frame = GetStreamFrameWithCapacity(protocol.ByteCount(dataLen))
 		frame.Data = frame.Data[:dataLen]
 	}
 
@@ -168,7 +167,7 @@ func (f *StreamFrame) MaybeSplitOffFrame(maxSize protocol.ByteCount, version pro
 		return nil, true
 	}
 
-	new := GetStreamFrame()
+	new := GetStreamFrameWithCapacity(protocol.ByteCount(len(f.Data)) - n)
 	new.StreamID = f.StreamID
 	new.Offset = f.Offset
 	new.Fin = false

@@ -55,31 +55,59 @@ func (b *PacketBuffer) Len() protocol.ByteCount { return protocol.ByteCount(len(
 func (b *PacketBuffer) Cap() protocol.ByteCount { return protocol.ByteCount(cap(b.Data)) }
 
 func (b *PacketBuffer) putBack() {
-	if cap(b.Data) == protocol.MaxPacketBufferSize {
-		bufferPool.Put(b)
-		return
+	pool, ok := existingPool(protocol.ByteCount(cap(b.Data)))
+	if !ok {
+		panic("putPacketBuffer called with packet of wrong size!")
 	}
-	if cap(b.Data) == protocol.MaxLargePacketBufferSize {
-		largeBufferPool.Put(b)
-		return
-	}
-	panic("putPacketBuffer called with packet of wrong size!")
+	pool.Put(b)
 }
 
 var bufferPool, largeBufferPool sync.Pool
 
-func GetPacketBuffer() *PacketBuffer {
-	buf := bufferPool.Get().(*PacketBuffer)
+// otherPools holds the pools for buffer sizes other than the default ones,
+// used by Transports configured with a larger maximum packet size.
+var otherPools sync.Map // protocol.ByteCount -> *sync.Pool
+
+func existingPool(size protocol.ByteCount) (*sync.Pool, bool) {
+	if size == protocol.MaxPacketBufferSize {
+		return &bufferPool, true
+	}
+	if size == protocol.MaxLargePacketBufferSize {
+		return &largeBufferPool, true
+	}
+	p, ok := otherPools.Load(size)
+	if !ok {
+		return nil, false
+	}
+	return p.(*sync.Pool), true
+}
+
+func getPool(size protocol.ByteCount) *sync.Pool {
+	if p, ok := existingPool(size); ok {
+		return p
+	}
+	p, _ := otherPools.LoadOrStore(size, &sync.Pool{
+		New: func() any { return &PacketBuffer{Data: make([]byte, 0, size)} },
+	})
+	return p.(*sync.Pool)
+}
+
+func getBuffer(pool *sync.Pool) *PacketBuffer {
+	buf := pool.Get().(*PacketBuffer)
 	buf.refCount = 1
 	buf.Data = buf.Data[:0]
 	return buf
 }
 
-func GetLargePacketBuffer() *PacketBuffer {
-	buf := largeBufferPool.Get().(*PacketBuffer)
-	buf.refCount = 1
-	buf.Data = buf.Data[:0]
-	return buf
+// GetPacketBuffer returns a buffer of protocol.MaxPacketBufferSize bytes.
+func GetPacketBuffer() *PacketBuffer { return getBuffer(&bufferPool) }
+
+// GetLargePacketBuffer returns a buffer of protocol.MaxLargePacketBufferSize bytes.
+func GetLargePacketBuffer() *PacketBuffer { return getBuffer(&largeBufferPool) }
+
+// GetPacketBufferWithSize returns a buffer with a capacity of size bytes.
+func GetPacketBufferWithSize(size protocol.ByteCount) *PacketBuffer {
+	return getBuffer(getPool(size))
 }
 
 func init() {

@@ -42,3 +42,28 @@ func TestBufferPoolSplitting(t *testing.T) {
 	buf.Decrement()
 	require.PanicsWithValue(t, "negative packetBuffer refCount", func() { buf.Decrement() })
 }
+
+func TestBufferPoolOtherSizes(t *testing.T) {
+	buf := GetPacketBufferWithSize(9000)
+	require.Equal(t, 9000, cap(buf.Data))
+	require.Zero(t, buf.Len())
+	buf.Data = append(buf.Data, []byte("foobar")...)
+	buf.Release()
+
+	buf = GetPacketBufferWithSize(9000)
+	require.Zero(t, buf.Len())
+	buf.Release()
+
+	// the default sizes use the default pools
+	buf = GetPacketBufferWithSize(protocol.MaxPacketBufferSize)
+	require.Equal(t, protocol.MaxPacketBufferSize, cap(buf.Data))
+	buf.Release()
+	buf = GetPacketBufferWithSize(protocol.MaxLargePacketBufferSize)
+	require.Equal(t, protocol.MaxLargePacketBufferSize, cap(buf.Data))
+	buf.Release()
+
+	// buffers of a size that no pool was created for can't be released
+	buf = GetPacketBufferWithSize(9000)
+	buf.Data = make([]byte, 0, 9001)
+	require.PanicsWithValue(t, "putPacketBuffer called with packet of wrong size!", func() { buf.Release() })
+}

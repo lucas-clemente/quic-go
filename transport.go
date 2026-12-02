@@ -117,6 +117,19 @@ type Transport struct {
 	// It has no effect for clients.
 	DisableVersionNegotiationPackets bool
 
+	// MaxUDPPayloadSize is the size of the largest UDP datagram that this Transport receives,
+	// and the size of the largest packet that its connections send.
+	// It is sent to the peer in the max_udp_payload_size transport parameter.
+	// Datagrams are read into buffers of this size: larger datagrams are truncated, and dropped.
+	// Connections start sending with the InitialPacketSize from the Config,
+	// and use Path MTU Discovery to increase the packet size, up to this value,
+	// as long as the path and the peer support it.
+	// Raising it is useful on networks that support jumbo frames,
+	// at the cost of larger buffers for every packet sent and received.
+	// If unset, 1452 bytes are used. Smaller values are raised to 1452, and larger values than 65507 are lowered to 65507.
+	// It must not be changed after the Transport has been used.
+	MaxUDPPayloadSize int
+
 	// VerifySourceAddress decides if a connection attempt originating from unvalidated source
 	// addresses first needs to go through source address validation using QUIC's Retry mechanism,
 	// as described in RFC 9000 section 8.1.2.
@@ -321,6 +334,7 @@ func (t *Transport) doDial(
 		t.connIDGenerator,
 		t.statelessResetter,
 		config,
+		t.maxUDPPayloadSize(),
 		tlsConf,
 		initialPacketNumber,
 		use0RTT,
@@ -386,9 +400,13 @@ func (t *Transport) doDial(
 	}
 }
 
+func (t *Transport) maxUDPPayloadSize() protocol.ByteCount {
+	return min(max(protocol.ByteCount(t.MaxUDPPayloadSize), protocol.MaxPacketBufferSize), protocol.MaxUDPPayloadSize)
+}
+
 func (t *Transport) init(allowZeroLengthConnIDs bool) error {
 	t.initOnce.Do(func() {
-		conn, err := udp.Wrap(t.Conn)
+		conn, err := udp.Wrap(t.Conn, t.maxUDPPayloadSize())
 		if err != nil {
 			t.initErr = err
 			return

@@ -148,6 +148,9 @@ type Conn struct {
 	perspective protocol.Perspective
 	version     protocol.Version
 	config      *Config
+	// The max_udp_payload_size sent to the peer.
+	// It is the size of the packet buffers, and the upper limit for the packet size.
+	maxUDPPayloadSize protocol.ByteCount
 
 	conn      sendConn // only replaced on the run loop, under connStateMutex
 	sendQueue sender
@@ -272,6 +275,7 @@ var newConnection = func(
 	connIDGenerator ConnectionIDGenerator,
 	statelessResetter *statelessResetter,
 	conf *Config,
+	maxUDPPayloadSize protocol.ByteCount,
 	tlsConf *tls.Config,
 	tokenGenerator *handshake.TokenGenerator,
 	clientAddressValidated bool,
@@ -285,6 +289,7 @@ var newConnection = func(
 		ctxCancel:           ctxCancel,
 		conn:                conn,
 		config:              conf,
+		maxUDPPayloadSize:   maxUDPPayloadSize,
 		handshakeDestConnID: destConnID,
 		srcConnIDLen:        srcConnID.Len(),
 		tokenGenerator:      tokenGenerator,
@@ -343,7 +348,7 @@ var newConnection = func(
 		MaxUniStreamNum:                 protocol.StreamNum(s.config.MaxIncomingUniStreams),
 		MaxAckDelay:                     ackhandler.MaxAckDelay + protocol.TimerGranularity,
 		AckDelayExponent:                protocol.AckDelayExponent,
-		MaxUDPPayloadSize:               protocol.MaxPacketBufferSize,
+		MaxUDPPayloadSize:               maxUDPPayloadSize,
 		StatelessResetToken:             &statelessResetToken,
 		OriginalDestinationConnectionID: origDestConnID,
 		// For interoperability with quic-go versions before May 2023, this value must be set to a value
@@ -377,7 +382,7 @@ var newConnection = func(
 		s.version,
 	)
 	s.cryptoStreamHandler = cs
-	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.cryptoStreamManager, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, s.qlogger)
+	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.cryptoStreamManager, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, s.maxUDPPayloadSize, s.qlogger)
 	s.unpacker = newPacketUnpacker(cs, s.srcConnIDLen)
 	return w
 }
@@ -392,6 +397,7 @@ var newClientConnection = func(
 	connIDGenerator ConnectionIDGenerator,
 	statelessResetter *statelessResetter,
 	conf *Config,
+	maxUDPPayloadSize protocol.ByteCount,
 	tlsConf *tls.Config,
 	initialPacketNumber protocol.PacketNumber,
 	enable0RTT bool,
@@ -403,6 +409,7 @@ var newClientConnection = func(
 	s := &Conn{
 		conn:                conn,
 		config:              conf,
+		maxUDPPayloadSize:   maxUDPPayloadSize,
 		origDestConnID:      destConnID,
 		handshakeDestConnID: destConnID,
 		srcConnIDLen:        srcConnID.Len(),
@@ -478,7 +485,7 @@ var newClientConnection = func(
 		MaxBidiStreamNum:               protocol.StreamNum(s.config.MaxIncomingStreams),
 		MaxUniStreamNum:                protocol.StreamNum(s.config.MaxIncomingUniStreams),
 		MaxAckDelay:                    ackhandler.MaxAckDelay + protocol.TimerGranularity,
-		MaxUDPPayloadSize:              protocol.MaxPacketBufferSize,
+		MaxUDPPayloadSize:              maxUDPPayloadSize,
 		AckDelayExponent:               protocol.AckDelayExponent,
 		// For interoperability with quic-go versions before May 2023, this value must be set to a value
 		// different from protocol.DefaultActiveConnectionIDLimit.
@@ -509,7 +516,7 @@ var newClientConnection = func(
 	)
 	s.cryptoStreamHandler = cs
 	s.unpacker = newPacketUnpacker(cs, s.srcConnIDLen)
-	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.cryptoStreamManager, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, s.qlogger)
+	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.cryptoStreamManager, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, s.maxUDPPayloadSize, s.qlogger)
 	if token != nil {
 		s.packer.SetToken(token.data)
 	}
@@ -2563,9 +2570,9 @@ func (c *Conn) applyTransportParameters() {
 func (c *Conn) maxMTU() protocol.ByteCount {
 	p := c.peerParams.Load()
 	if p == nil || p.MaxUDPPayloadSize <= 0 {
-		return protocol.MaxPacketBufferSize
+		return c.maxUDPPayloadSize
 	}
-	return min(protocol.MaxPacketBufferSize, p.MaxUDPPayloadSize)
+	return min(c.maxUDPPayloadSize, p.MaxUDPPayloadSize)
 }
 
 func (c *Conn) triggerSending(now monotime.Time) error {
@@ -2681,7 +2688,7 @@ func (c *Conn) sendPackets(now monotime.Time) error {
 
 func (c *Conn) sendPacketsWithoutGSO(now monotime.Time) error {
 	for {
-		buf := udp.GetPacketBuffer()
+		buf := udp.GetPacketBufferWithSize(c.maxUDPPayloadSize)
 		ecn := c.sentPacketHandler.ECNMode(true)
 		if _, err := c.appendOneShortHeaderPacket(buf, c.maxPacketSize(), ecn, now); err != nil {
 			if err == errNothingToPack {
@@ -2715,7 +2722,7 @@ func (c *Conn) sendPacketsWithoutGSO(now monotime.Time) error {
 }
 
 func (c *Conn) sendPacketsWithGSO(now monotime.Time) error {
-	buf := udp.GetLargePacketBuffer()
+	buf := udp.GetPacketBufferWithSize(protocol.LargePacketBufferSize(c.maxUDPPayloadSize))
 	maxSize := c.maxPacketSize()
 
 	ecn := c.sentPacketHandler.ECNMode(true)
@@ -2773,7 +2780,7 @@ func (c *Conn) sendPacketsWithGSO(now monotime.Time) error {
 		}
 
 		ecn = nextECN
-		buf = udp.GetLargePacketBuffer()
+		buf = udp.GetPacketBufferWithSize(protocol.LargePacketBufferSize(c.maxUDPPayloadSize))
 	}
 }
 
@@ -3250,6 +3257,8 @@ func (c *Conn) getPathManager() *pathManagerOutgoing {
 
 // AddPath adds a path for connection migration.
 // It fails until the handshake completes.
+// It also fails if the Transport's MaxUDPPayloadSize is smaller than that of the
+// Transport the connection was dialed on.
 func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	if c.perspective == protocol.PerspectiveServer {
 		return nil, errors.New("server cannot initiate connection migration")
@@ -3261,6 +3270,9 @@ func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	}
 	if c.peerParams.Load().DisableActiveMigration {
 		return nil, errors.New("server disabled connection migration")
+	}
+	if t.maxUDPPayloadSize() < c.maxUDPPayloadSize {
+		return nil, fmt.Errorf("transport's MaxUDPPayloadSize (%d) is smaller than the connection's (%d)", t.maxUDPPayloadSize(), c.maxUDPPayloadSize)
 	}
 	if err := t.init(false); err != nil {
 		return nil, err

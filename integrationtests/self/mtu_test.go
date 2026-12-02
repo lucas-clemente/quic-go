@@ -200,3 +200,115 @@ func TestPathMTUDiscovery(t *testing.T) {
 		require.LessOrEqual(t, numPacketsLargerThanDiscoveredMTU, 1)
 	})
 }
+
+func TestPathMTUDiscoveryJumboPackets(t *testing.T) {
+	t.Run("both endpoints", func(t *testing.T) {
+		// the client's MTU is limited by the server's max_udp_payload_size
+		testPathMTUDiscoveryJumboPackets(t, 9000, 9000, 9000)
+	})
+	t.Run("server with the default", func(t *testing.T) {
+		testPathMTUDiscoveryJumboPackets(t, 9000, 0, protocol.MaxPacketBufferSize)
+	})
+	t.Run("client with the default", func(t *testing.T) {
+		testPathMTUDiscoveryJumboPackets(t, 0, 9000, protocol.MaxPacketBufferSize)
+	})
+}
+
+func testPathMTUDiscoveryJumboPackets(t *testing.T, clientMax, serverMax, expectedMTU int) {
+	// the loopback interface supports packets much larger than 9000 bytes
+	serverTr := &quic.Transport{Conn: newUDPConnLocalhost(t), MaxUDPPayloadSize: serverMax}
+	defer serverTr.Close()
+	ln, err := serverTr.Listen(getTLSConfig(), getQuicConfig(nil))
+	require.NoError(t, err)
+	defer ln.Close()
+
+	var eventRecorder events.Recorder
+	clientTr := &quic.Transport{Conn: newUDPConnLocalhost(t), MaxUDPPayloadSize: clientMax}
+	defer clientTr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := clientTr.Dial(ctx, ln.Addr(), getTLSClientConfig(), getQuicConfig(&quic.Config{Tracer: newTracer(&eventRecorder)}))
+	require.NoError(t, err)
+	defer conn.CloseWithError(0, "")
+
+	serverConn, err := ln.Accept(ctx)
+	require.NoError(t, err)
+	defer serverConn.CloseWithError(0, "")
+
+	serverErrChan := make(chan error, 1)
+	go func() {
+		str, err := serverConn.AcceptStream(context.Background())
+		if err != nil {
+			serverErrChan <- err
+			return
+		}
+		data, err := io.ReadAll(str)
+		if err != nil {
+			serverErrChan <- err
+			return
+		}
+		if !bytes.Equal(data, PRDataLong) {
+			serverErrChan <- fmt.Errorf("received data doesn't match")
+			return
+		}
+		serverErrChan <- str.Close()
+	}()
+
+	str, err := conn.OpenStream()
+	require.NoError(t, err)
+	_, err = str.Write(PRDataLong)
+	require.NoError(t, err)
+	require.NoError(t, str.Close())
+	select {
+	case err := <-serverErrChan:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout")
+	}
+
+	var sentParams []qlog.ParametersSet
+	for _, ev := range eventRecorder.Events(qlog.ParametersSet{}) {
+		sentParams = append(sentParams, ev.(qlog.ParametersSet))
+	}
+	require.Len(t, sentParams, 2)
+	require.Equal(t, protocol.ByteCount(max(clientMax, protocol.MaxPacketBufferSize)), sentParams[0].MaxUDPPayloadSize)
+	require.Equal(t, protocol.ByteCount(max(serverMax, protocol.MaxPacketBufferSize)), sentParams[1].MaxUDPPayloadSize)
+
+	var mtu int
+	for _, ev := range eventRecorder.Events(qlog.MTUUpdated{}) {
+		mtu = max(mtu, ev.(qlog.MTUUpdated).Value)
+	}
+	var maxPacketSize int
+	for _, ev := range eventRecorder.Events(qlog.PacketSent{}) {
+		maxPacketSize = max(maxPacketSize, ev.(qlog.PacketSent).Raw.Length)
+	}
+	t.Logf("MTU: %d, largest packet sent: %d", mtu, maxPacketSize)
+	require.LessOrEqual(t, mtu, expectedMTU)
+	require.GreaterOrEqual(t, mtu, expectedMTU-25)
+	require.LessOrEqual(t, maxPacketSize, expectedMTU)
+}
+
+func TestAddPathMaxUDPPayloadSize(t *testing.T) {
+	ln, err := quic.Listen(newUDPConnLocalhost(t), getTLSConfig(), getQuicConfig(nil))
+	require.NoError(t, err)
+	defer ln.Close()
+
+	tr := &quic.Transport{Conn: newUDPConnLocalhost(t), MaxUDPPayloadSize: 9000}
+	defer tr.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := tr.Dial(ctx, ln.Addr(), getTLSClientConfig(), getQuicConfig(nil))
+	require.NoError(t, err)
+	defer conn.CloseWithError(0, "")
+
+	// the new path would truncate packets that the peer is allowed to send
+	tr2 := &quic.Transport{Conn: newUDPConnLocalhost(t)}
+	defer tr2.Close()
+	_, err = conn.AddPath(tr2)
+	require.ErrorContains(t, err, "smaller than the connection's")
+
+	tr3 := &quic.Transport{Conn: newUDPConnLocalhost(t), MaxUDPPayloadSize: 9000}
+	defer tr3.Close()
+	_, err = conn.AddPath(tr3)
+	require.NoError(t, err)
+}

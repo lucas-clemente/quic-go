@@ -68,10 +68,23 @@ func TestParseStreamFrameRejectsOverflow(t *testing.T) {
 	require.EqualError(t, err, "stream data overflows maximum offset")
 }
 
+func TestParseStreamFrameLargerThanDefaultPacketSize(t *testing.T) {
+	data := encodeVarInt(0x12345)              // stream ID
+	data = append(data, encodeVarInt(8000)...) // data length
+	payload := make([]byte, 8000)
+	payload[7999] = 42
+	data = append(data, payload...)
+	frame, l, err := ParseStreamFrame(data, 0x8^0x2, protocol.Version1)
+	require.NoError(t, err)
+	require.Equal(t, len(data), l)
+	require.Equal(t, payload, frame.Data)
+	frame.PutBack()
+}
+
 func TestParseStreamFrameRejectsLongFrames(t *testing.T) {
-	data := encodeVarInt(0x12345)                                                // stream ID
-	data = append(data, encodeVarInt(uint64(protocol.MaxPacketBufferSize)+1)...) // data length
-	data = append(data, make([]byte, protocol.MaxPacketBufferSize+1)...)
+	data := encodeVarInt(0x12345)                                              // stream ID
+	data = append(data, encodeVarInt(uint64(protocol.MaxUDPPayloadSize)+1)...) // data length
+	data = append(data, make([]byte, protocol.MaxUDPPayloadSize+1)...)
 	_, _, err := ParseStreamFrame(data, 0x8^0x2, protocol.Version1)
 	require.ErrorIs(t, err, io.EOF)
 }
@@ -376,4 +389,25 @@ func TestStreamSplittingProducesCorrectLengthFramesWithDataLen(t *testing.T) {
 		require.Equal(t, i, newFrame.Length(protocol.Version1))
 	}
 	require.Equal(t, 1, frameOneByteTooSmallCounter)
+}
+
+func TestStreamFrameSplittingLargeFrame(t *testing.T) {
+	data := make([]byte, 8000)
+	data[0], data[7999] = 1, 2
+	f := GetStreamFrameWithCapacity(8000)
+	f.StreamID = 0x1337
+	f.Offset = 100
+	f.DataLenPresent = true
+	f.Data = append(f.Data[:0], data...)
+
+	newFrame, needsSplit := f.MaybeSplitOffFrame(3000, protocol.Version1)
+	require.True(t, needsSplit)
+	require.NotNil(t, newFrame)
+	require.Equal(t, protocol.ByteCount(100), newFrame.Offset)
+	require.Equal(t, data[:newFrame.DataLen()], newFrame.Data)
+	require.LessOrEqual(t, newFrame.Length(protocol.Version1), protocol.ByteCount(3000))
+	require.Equal(t, 100+newFrame.DataLen(), f.Offset)
+	require.Equal(t, data[newFrame.DataLen():], f.Data)
+	newFrame.PutBack()
+	f.PutBack()
 }

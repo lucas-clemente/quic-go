@@ -37,3 +37,11 @@ func TestECNStringer(t *testing.T) {
 	require.Equal(t, "CE", ECNCE.String())
 	require.Equal(t, "invalid ECN value: 42", ECN(42).String())
 }
+
+func TestLargePacketBufferSize(t *testing.T) {
+	require.Equal(t, ByteCount(MaxLargePacketBufferSize), LargePacketBufferSize(1280))
+	require.Equal(t, ByteCount(MaxLargePacketBufferSize), LargePacketBufferSize(MaxPacketBufferSize))
+	require.Equal(t, ByteCount(7*8952), LargePacketBufferSize(8952))
+	require.Equal(t, ByteCount(40000), LargePacketBufferSize(40000))
+	require.Equal(t, ByteCount(MaxUDPPayloadSize), LargePacketBufferSize(MaxUDPPayloadSize))
+}

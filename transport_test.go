@@ -585,6 +585,7 @@ func testTransportDial(t *testing.T, early bool) {
 			_ ConnectionIDGenerator,
 			_ *statelessResetter,
 			_ *Config,
+			_ protocol.ByteCount,
 			_ *tls.Config,
 			_ protocol.PacketNumber,
 			_ bool,
@@ -661,6 +662,7 @@ func TestTransportDialingVersionNegotiation(t *testing.T) {
 		_ ConnectionIDGenerator,
 		_ *statelessResetter,
 		_ *Config,
+		_ protocol.ByteCount,
 		_ *tls.Config,
 		pn protocol.PacketNumber,
 		_ bool,
@@ -797,4 +799,19 @@ func testTransportReplaceWithClosed(t *testing.T, local bool) {
 		t.Logf("sent %d packets, received %d CONNECTION_CLOSE copies", numSent, received)
 		require.Equal(t, int(math.Ceil(math.Log2(float64(numSent)))), received)
 	})
+}
+
+func TestTransportMaxUDPPayloadSize(t *testing.T) {
+	for _, tc := range []struct {
+		configured int
+		expected   protocol.ByteCount
+	}{
+		{configured: 0, expected: protocol.MaxPacketBufferSize},
+		{configured: 1200, expected: protocol.MaxPacketBufferSize},
+		{configured: 9000, expected: 9000},
+		{configured: 100_000, expected: protocol.MaxUDPPayloadSize},
+	} {
+		tr := &Transport{MaxUDPPayloadSize: tc.configured}
+		require.Equal(t, tc.expected, tr.maxUDPPayloadSize(), "configured: %d", tc.configured)
+	}
 }

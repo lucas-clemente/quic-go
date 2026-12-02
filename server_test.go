@@ -48,6 +48,7 @@ type serverOpts struct {
 		ConnectionIDGenerator,
 		*statelessResetter,
 		*Config,
+		protocol.ByteCount,
 		*tls.Config,
 		*handshake.TokenGenerator,
 		bool, /* client address validated by an address validation token */
@@ -60,7 +61,7 @@ type serverOpts struct {
 
 func newTestServer(t *testing.T, serverOpts *serverOpts) *testServer {
 	t.Helper()
-	c, err := udp.Wrap(newUDPConnLocalhost(t))
+	c, err := udp.Wrap(newUDPConnLocalhost(t), protocol.MaxPacketBufferSize)
 	require.NoError(t, err)
 	verifySourceAddress := func(net.Addr) bool { return serverOpts.useRetry }
 	config := populateConfig(serverOpts.config)
@@ -691,6 +692,7 @@ func (r *connConstructorRecorder) NewConn(
 	_ ConnectionIDGenerator,
 	_ *statelessResetter,
 	config *Config,
+	_ protocol.ByteCount,
 	_ *tls.Config,
 	_ *handshake.TokenGenerator,
 	_ bool,
@@ -923,6 +925,7 @@ func TestServerReceiveQueue(t *testing.T) {
 			_ ConnectionIDGenerator,
 			_ *statelessResetter,
 			_ *Config,
+			_ protocol.ByteCount,
 			_ *tls.Config,
 			_ *handshake.TokenGenerator,
 			_ bool,

@@ -128,6 +128,8 @@ type packetPacker struct {
 	getDestConnID func() protocol.ConnectionID
 
 	perspective protocol.Perspective
+	// the size of the buffers that packets are packed into
+	bufferSize  protocol.ByteCount
 	cryptoSetup sealingManager
 
 	cryptoStreamManager *cryptoStreamManager
@@ -160,6 +162,7 @@ func newPacketPacker(
 	acks ackFrameSource,
 	datagramQueue *datagramQueue,
 	perspective protocol.Perspective,
+	bufferSize protocol.ByteCount,
 	qlogger qlogwriter.Recorder,
 ) *packetPacker {
 	var b [16]byte
@@ -173,6 +176,7 @@ func newPacketPacker(
 		retransmissionQueue: retransmissionQueue,
 		datagramQueue:       datagramQueue,
 		perspective:         perspective,
+		bufferSize:          bufferSize,
 		framer:              framer,
 		acks:                acks,
 		rand:                *rand.New(rand.NewPCG(binary.BigEndian.Uint64(b[:8]), binary.BigEndian.Uint64(b[8:]))),
@@ -278,7 +282,7 @@ func (p *packetPacker) packConnectionClose(
 	if size > maxPacketSize {
 		return nil, fmt.Errorf("packet too large (%d bytes, allowed %d bytes)", size, maxPacketSize)
 	}
-	buffer := udp.GetPacketBuffer()
+	buffer := udp.GetPacketBufferWithSize(p.bufferSize)
 	packet := &coalescedPacket{
 		buffer:         buffer,
 		longHdrPackets: make([]*longHeaderPacket, 0, numLongHdrPackets),
@@ -449,7 +453,7 @@ func (p *packetPacker) PackCoalescedPacket(onlyAck bool, maxSize protocol.ByteCo
 	if size > maxSize {
 		return nil, fmt.Errorf("packet too large (%d bytes, allowed %d bytes)", size, maxSize)
 	}
-	buffer := udp.GetPacketBuffer()
+	buffer := udp.GetPacketBufferWithSize(p.bufferSize)
 	packet := &coalescedPacket{
 		buffer:         buffer,
 		longHdrPackets: make([]*longHeaderPacket, 0, 3),
@@ -488,7 +492,7 @@ func (p *packetPacker) PackCoalescedPacket(onlyAck bool, maxSize protocol.ByteCo
 // PackAckOnlyPacket packs a packet containing only an ACK in the application data packet number space.
 // It should be called after the handshake is confirmed.
 func (p *packetPacker) PackAckOnlyPacket(maxSize protocol.ByteCount, now monotime.Time, v protocol.Version) (shortHeaderPacket, *udp.PacketBuffer, error) {
-	buf := udp.GetPacketBuffer()
+	buf := udp.GetPacketBufferWithSize(p.bufferSize)
 	packet, err := p.appendPacket(buf, true, maxSize, now, v)
 	return packet, buf, err
 }
@@ -829,7 +833,7 @@ func (p *packetPacker) PackPTOProbePacket(
 	if size > maxPacketSize {
 		return nil, fmt.Errorf("packet too large (%d bytes, allowed %d bytes)", size, maxPacketSize)
 	}
-	buffer := udp.GetPacketBuffer()
+	buffer := udp.GetPacketBufferWithSize(p.bufferSize)
 	packet := &coalescedPacket{buffer: buffer}
 	var padding protocol.ByteCount
 	if encLevel == protocol.EncryptionInitial {
@@ -862,7 +866,7 @@ func (p *packetPacker) packPTOProbePacket1RTT(maxPacketSize protocol.ByteCount, 
 		pl.frames = append(pl.frames, ackhandler.Frame{Frame: ping, Handler: emptyHandler{}})
 		pl.length += ping.Length(v)
 	}
-	buffer := udp.GetPacketBuffer()
+	buffer := udp.GetPacketBufferWithSize(p.bufferSize)
 	packet := &coalescedPacket{buffer: buffer}
 	shp, err := p.appendShortHeaderPacket(buffer, connID, pn, pnLen, kp, pl, 0, maxPacketSize, s, false, v)
 	if err != nil {
@@ -877,7 +881,7 @@ func (p *packetPacker) PackMTUProbePacket(ping ackhandler.Frame, size protocol.B
 		frames: []ackhandler.Frame{ping},
 		length: ping.Frame.Length(v),
 	}
-	buffer := udp.GetPacketBuffer()
+	buffer := udp.GetPacketBufferWithSize(p.bufferSize)
 	s, err := p.cryptoSetup.Get1RTTSealer()
 	if err != nil {
 		return shortHeaderPacket{}, nil, err
@@ -892,7 +896,7 @@ func (p *packetPacker) PackMTUProbePacket(ping ackhandler.Frame, size protocol.B
 
 func (p *packetPacker) PackPathProbePacket(connID protocol.ConnectionID, frames []ackhandler.Frame, v protocol.Version) (shortHeaderPacket, *udp.PacketBuffer, error) {
 	pn, pnLen := p.pnManager.PeekPacketNumber(protocol.PacketNumberSpaceAppData)
-	buf := udp.GetPacketBuffer()
+	buf := udp.GetPacketBufferWithSize(p.bufferSize)
 	s, err := p.cryptoSetup.Get1RTTSealer()
 	if err != nil {
 		return shortHeaderPacket{}, nil, err

@@ -124,8 +124,6 @@ func testTraceMetadata(t *testing.T,
 		"file_schema":          "urn:ietf:params:qlog:file:sequential",
 		"serialization_format": "application/qlog+json-seq",
 		"title":                "quic-go qlog",
-		"qlog_format":          "JSON-SEQ",
-		"qlog_version":         "0.3",
 		"trace":                trace,
 	})
 	require.NoError(t, err)

@@ -865,6 +865,14 @@ func (h *sentPacketHandler) detectLostPathProbes(now monotime.Time) {
 		}
 	}
 	for _, p := range lostPathProbes {
+		if h.qlogger != nil {
+			h.qlogger.RecordEvent(qlog.PacketLost{
+				Header: qlog.PacketHeader{
+					PacketType:   qlog.EncryptionLevelToPacketType(p.EncryptionLevel),
+					PacketNumber: p.PacketNumber,
+				},
+			})
+		}
 		for _, f := range p.Frames {
 			f.Handler.OnLost(f.Frame)
 		}

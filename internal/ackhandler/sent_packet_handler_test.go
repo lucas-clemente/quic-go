@@ -1740,6 +1740,7 @@ func TestSentPacketHandlerPathProbeAckAndLoss(t *testing.T) {
 	rttStats := utils.NewRTTStats()
 	rttStats.UpdateRTT(rtt, 0)
 
+	var eventRecorder events.Recorder
 	sph := NewSentPacketHandler(
 		0,
 		1200,
@@ -1749,7 +1750,7 @@ func TestSentPacketHandlerPathProbeAckAndLoss(t *testing.T) {
 		false,
 		nil,
 		protocol.PerspectiveClient,
-		nil,
+		&eventRecorder,
 		utils.DefaultLogger,
 	)
 	sph.DropPackets(protocol.EncryptionInitial, monotime.Now())
@@ -1776,6 +1777,10 @@ func TestSentPacketHandlerPathProbeAckAndLoss(t *testing.T) {
 	require.Equal(t, t1.Add(pathProbePacketLossTimeout), sph.GetLossDetectionTimeout())
 	require.NoError(t, sph.OnLossDetectionTimeout(sph.GetLossDetectionTimeout()))
 	require.Equal(t, []protocol.PacketNumber{pn1}, packets.Lost)
+	require.Equal(t,
+		[]qlogwriter.Event{qlog.PacketLost{Header: qlog.PacketHeader{PacketType: qlog.PacketType1RTT, PacketNumber: pn1}}},
+		eventRecorder.Events(qlog.PacketLost{}),
+	)
 	packets.Lost = packets.Lost[:0]
 
 	// receive a delayed ACK for the path probe packet

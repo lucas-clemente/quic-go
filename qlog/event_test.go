@@ -138,6 +138,14 @@ func TestVersionInformationWithNegotiation(t *testing.T) {
 	}`, ev)
 }
 
+func TestVersionInformationNoChosenVersion(t *testing.T) {
+	_, ev := testEventEncoding(t, &VersionInformation{
+		ClientVersions: []Version{1},
+		ServerVersions: []Version{4, 5},
+	})
+	require.JSONEq(t, `{"client_versions": ["1"], "server_versions": ["4", "5"]}`, ev)
+}
+
 func TestStreamPriorityUpdated(t *testing.T) {
 	name, ev := testEventEncoding(t, &StreamPriorityUpdated{
 		StreamID:    42,

@@ -1714,6 +1714,13 @@ func (c *Conn) handleVersionNegotiationPacket(p receivedPacket) error {
 		})
 	}
 	newVersion, ok := protocol.ChooseSupportedVersion(c.config.Versions, supportedVersions)
+	if c.qlogger != nil {
+		c.qlogger.RecordEvent(qlog.VersionInformation{
+			ChosenVersion:  newVersion,
+			ClientVersions: c.config.Versions,
+			ServerVersions: supportedVersions,
+		})
+	}
 	if !ok {
 		c.destroyImpl(&VersionNegotiationError{
 			Ours:   c.config.Versions,
@@ -1721,13 +1728,6 @@ func (c *Conn) handleVersionNegotiationPacket(p receivedPacket) error {
 		})
 		c.logger.Infof("No compatible QUIC version found.")
 		return nil
-	}
-	if c.qlogger != nil {
-		c.qlogger.RecordEvent(qlog.VersionInformation{
-			ChosenVersion:  newVersion,
-			ClientVersions: c.config.Versions,
-			ServerVersions: supportedVersions,
-		})
 	}
 
 	c.logger.Infof("Switching to QUIC version %s.", newVersion)

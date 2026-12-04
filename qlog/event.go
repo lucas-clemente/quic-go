@@ -158,7 +158,7 @@ func (e TupleAssigned) Encode(enc *jsontext.Encoder, _ time.Time) error {
 
 type VersionInformation struct {
 	ClientVersions, ServerVersions []Version
-	ChosenVersion                  Version
+	ChosenVersion                  Version // omitted if 0
 }
 
 func (e VersionInformation) Name() string { return "quic:version_information" }
@@ -178,8 +178,10 @@ func (e VersionInformation) Encode(enc *jsontext.Encoder, _ time.Time) error {
 			return err
 		}
 	}
-	h.WriteToken(jsontext.String("chosen_version"))
-	h.WriteToken(jsontext.String(fmt.Sprintf("%x", uint32(e.ChosenVersion))))
+	if e.ChosenVersion != 0 {
+		h.WriteToken(jsontext.String("chosen_version"))
+		h.WriteToken(jsontext.String(fmt.Sprintf("%x", uint32(e.ChosenVersion))))
+	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err
 }

@@ -3020,12 +3020,16 @@ func TestConnectionVersionNegotiationNoMatch(t *testing.T) {
 						},
 						SupportedVersions: vnpVersions,
 					},
+					qlog.VersionInformation{
+						ClientVersions: []qlog.Version{protocol.Version1},
+						ServerVersions: vnpVersions,
+					},
 					qlog.ConnectionClosed{
 						Initiator: qlog.InitiatorLocal,
 						Trigger:   qlog.ConnectionCloseTriggerVersionMismatch,
 					},
 				},
-				eventRecorder.Events(qlog.VersionNegotiationReceived{}, qlog.ConnectionClosed{}),
+				eventRecorder.Events(qlog.VersionNegotiationReceived{}, qlog.VersionInformation{}, qlog.ConnectionClosed{}),
 			)
 		default:
 			t.Fatal("should have received a Version Negotiation packet")

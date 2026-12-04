@@ -15,10 +15,23 @@ import (
 // The value is the pathReceiver that the connection's connection IDs are registered with on that Transport.
 type connRunners map[connRunner]*pathReceiver
 
-func (cr connRunners) AddConnectionID(id protocol.ConnectionID) {
-	for r, h := range cr {
-		r.Add(id, h)
+func (cr connRunners) AddConnectionID(id protocol.ConnectionID) bool {
+	if len(cr) == 1 {
+		for r, h := range cr {
+			return r.Add(id, h)
+		}
 	}
+	var added []connRunner
+	for r, h := range cr {
+		if !r.Add(id, h) {
+			for _, prev := range added {
+				prev.Remove(id)
+			}
+			return false
+		}
+		added = append(added, r)
+	}
+	return true
 }
 
 func (cr connRunners) RemoveConnectionID(id protocol.ConnectionID) {
@@ -125,13 +138,26 @@ func (m *connIDGenerator) queueConnIDForRetiring(connID protocol.ConnectionID, e
 	m.connIDsToRetire = slices.Insert(m.connIDsToRetire, idx, connIDToRetire{t: expiry, connID: connID})
 }
 
+const maxConnIDGenerationAttempts = 10
+
 func (m *connIDGenerator) issueNewConnID() error {
-	connID, err := m.generator.GenerateConnectionID()
-	if err != nil {
-		return err
+	var connID protocol.ConnectionID
+	var added bool
+	for range maxConnIDGenerationAttempts {
+		var err error
+		connID, err = m.generator.GenerateConnectionID()
+		if err != nil {
+			return err
+		}
+		if m.connRunners.AddConnectionID(connID) {
+			added = true
+			break
+		}
+	}
+	if !added {
+		return fmt.Errorf("failed to generate unique connection ID after %d attempts", maxConnIDGenerationAttempts)
 	}
 	m.activeSrcConnIDs[m.highestSeq+1] = connID
-	m.connRunners.AddConnectionID(connID)
 	m.queueControlFrame(&wire.NewConnectionIDFrame{
 		SequenceNumber:      m.highestSeq + 1,
 		ConnectionID:        connID,

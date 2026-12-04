@@ -369,3 +369,122 @@ func TestConnIDGeneratorAddConnRunner(t *testing.T) {
 	require.NotEmpty(t, tracker1.removed)
 	require.Equal(t, tracker1.removed, tracker2.removed)
 }
+
+type scriptedConnIDGenerator struct {
+	ids []protocol.ConnectionID
+	idx int
+}
+
+func (g *scriptedConnIDGenerator) GenerateConnectionID() (protocol.ConnectionID, error) {
+	id := g.ids[min(g.idx, len(g.ids)-1)]
+	g.idx++
+	return id, nil
+}
+
+func (g *scriptedConnIDGenerator) ConnectionIDLen() int {
+	return len(g.ids[0].Bytes())
+}
+
+type rejectingConnIDTracker struct {
+	connIDTracker
+	existing map[protocol.ConnectionID]bool
+}
+
+func (t *rejectingConnIDTracker) Add(connID protocol.ConnectionID, h packetHandler) bool {
+	if t.existing[connID] {
+		return false
+	}
+	if t.existing == nil {
+		t.existing = make(map[protocol.ConnectionID]bool)
+	}
+	t.existing[connID] = true
+	return t.connIDTracker.Add(connID, h)
+}
+
+func (t *rejectingConnIDTracker) Remove(connID protocol.ConnectionID) {
+	delete(t.existing, connID)
+	t.connIDTracker.Remove(connID)
+}
+
+func TestConnIDGeneratorRetriesOnCollision(t *testing.T) {
+	colliding := protocol.ParseConnectionID([]byte{9, 9, 9, 9})
+	fresh := protocol.ParseConnectionID([]byte{7, 7, 7, 7})
+	tracker := &rejectingConnIDTracker{
+		existing: map[protocol.ConnectionID]bool{colliding: true},
+	}
+	var queuedFrames []wire.Frame
+	g := newConnIDGenerator(
+		tracker,
+		protocol.ParseConnectionID([]byte{1, 1, 1, 1}),
+		protocol.ConnectionID{},
+		newStatelessResetter(&StatelessResetKey{1, 2, 3, 4}),
+		&pathReceiver{},
+		func(f wire.Frame) { queuedFrames = append(queuedFrames, f) },
+		&scriptedConnIDGenerator{ids: []protocol.ConnectionID{colliding, fresh}},
+	)
+
+	require.NoError(t, g.SetMaxActiveConnIDs(2))
+	require.Equal(t, []protocol.ConnectionID{fresh}, tracker.added)
+	require.Len(t, queuedFrames, 1)
+	ncid := queuedFrames[0].(*wire.NewConnectionIDFrame)
+	require.EqualValues(t, 1, ncid.SequenceNumber)
+	require.Equal(t, fresh, ncid.ConnectionID)
+	require.Equal(t, fresh, g.activeSrcConnIDs[1])
+	require.EqualValues(t, 1, g.highestSeq)
+}
+
+func TestConnIDGeneratorRollsBackRunnersOnPartialCollision(t *testing.T) {
+	colliding := protocol.ParseConnectionID([]byte{9, 9, 9, 9})
+	fresh := protocol.ParseConnectionID([]byte{7, 7, 7, 7})
+
+	tracker1 := &rejectingConnIDTracker{}
+	tracker2 := &rejectingConnIDTracker{
+		existing: map[protocol.ConnectionID]bool{colliding: true},
+	}
+	var queuedFrames []wire.Frame
+	g := newConnIDGenerator(
+		tracker1,
+		protocol.ParseConnectionID([]byte{1, 1, 1, 1}),
+		protocol.ConnectionID{},
+		newStatelessResetter(&StatelessResetKey{1, 2, 3, 4}),
+		&pathReceiver{},
+		func(f wire.Frame) { queuedFrames = append(queuedFrames, f) },
+		&scriptedConnIDGenerator{ids: []protocol.ConnectionID{colliding, fresh}},
+	)
+	require.True(t, g.AddConnRunner(tracker2, &pathReceiver{}))
+	tracker1.added, tracker1.removed = nil, nil
+	tracker2.added, tracker2.removed = nil, nil
+
+	require.NoError(t, g.SetMaxActiveConnIDs(2))
+	require.Equal(t, []protocol.ConnectionID{fresh}, tracker2.added)
+	require.False(t, tracker1.existing[colliding])
+	require.True(t, tracker1.existing[fresh])
+	require.True(t, tracker2.existing[fresh])
+	require.Len(t, queuedFrames, 1)
+	require.Equal(t, fresh, queuedFrames[0].(*wire.NewConnectionIDFrame).ConnectionID)
+}
+
+func TestConnIDGeneratorFailsAfterRepeatedCollisions(t *testing.T) {
+	colliding := protocol.ParseConnectionID([]byte{9, 9, 9, 9})
+	tracker := &rejectingConnIDTracker{
+		existing: map[protocol.ConnectionID]bool{colliding: true},
+	}
+	var queuedFrames []wire.Frame
+	gen := &scriptedConnIDGenerator{ids: []protocol.ConnectionID{colliding}}
+	g := newConnIDGenerator(
+		tracker,
+		protocol.ParseConnectionID([]byte{1, 1, 1, 1}),
+		protocol.ConnectionID{},
+		newStatelessResetter(&StatelessResetKey{1, 2, 3, 4}),
+		&pathReceiver{},
+		func(f wire.Frame) { queuedFrames = append(queuedFrames, f) },
+		gen,
+	)
+
+	err := g.SetMaxActiveConnIDs(2)
+	require.Error(t, err)
+	require.Empty(t, tracker.added)
+	require.Empty(t, queuedFrames)
+	require.EqualValues(t, 0, g.highestSeq)
+	require.Len(t, g.activeSrcConnIDs, 1)
+}

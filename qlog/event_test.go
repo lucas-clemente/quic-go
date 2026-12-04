@@ -812,6 +812,9 @@ func TestPacketLost(t *testing.T) {
 		"header": {"packet_type": "handshake", "packet_number": 42},
 		"trigger": "reordering_threshold"
 	}`, ev)
+
+	_, ev = testEventEncoding(t, &PacketLost{Header: PacketHeader{PacketType: PacketType1RTT, PacketNumber: 42}})
+	require.JSONEq(t, `{"header": {"packet_type": "1RTT", "packet_number": 42}}`, ev)
 }
 
 func TestPacketEventsTuple(t *testing.T) {

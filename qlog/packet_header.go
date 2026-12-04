@@ -50,7 +50,7 @@ func (h PacketHeader) encode(enc *jsontext.Encoder) error {
 	}
 	if h.PacketType != PacketType1RTT && h.Version != 0 {
 		helper.WriteToken(jsontext.String("version"))
-		if err := version(h.Version).encode(enc); err != nil {
+		if err := version(h.Version).Encode(enc); err != nil {
 			return err
 		}
 	}

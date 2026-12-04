@@ -75,12 +75,12 @@ func (s streamType) String() string {
 
 type version protocol.Version
 
-func (v version) encode(enc *jsontext.Encoder) error {
+func (v version) Encode(enc *jsontext.Encoder) error {
 	h := encoderHelper{enc: enc}
 	h.WriteToken(jsontext.BeginObject)
 	h.WriteToken(jsontext.String("value"))
 	h.WriteToken(jsontext.String(fmt.Sprintf("%08x", uint32(v))))
-	if name := v.name(); name != "" {
+	if name := v.String(); name != "" {
 		h.WriteToken(jsontext.String("name"))
 		h.WriteToken(jsontext.String(name))
 	}
@@ -88,7 +88,7 @@ func (v version) encode(enc *jsontext.Encoder) error {
 	return h.err
 }
 
-func (v version) name() string {
+func (v version) String() string {
 	//nolint:exhaustive // Other versions have no name.
 	switch protocol.Version(v) {
 	case 0:

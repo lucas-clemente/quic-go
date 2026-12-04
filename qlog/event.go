@@ -41,7 +41,7 @@ func (v versions) encode(enc *jsontext.Encoder) error {
 	h := encoderHelper{enc: enc}
 	h.WriteToken(jsontext.BeginArray)
 	for _, e := range v {
-		if err := version(e).encode(enc); err != nil {
+		if err := version(e).Encode(enc); err != nil {
 			return err
 		}
 	}
@@ -182,7 +182,7 @@ func (e VersionInformation) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	}
 	if e.ChosenVersion != 0 {
 		h.WriteToken(jsontext.String("chosen_version"))
-		if err := version(e.ChosenVersion).encode(enc); err != nil {
+		if err := version(e.ChosenVersion).Encode(enc); err != nil {
 			return err
 		}
 	}

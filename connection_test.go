@@ -770,7 +770,7 @@ func TestConnectionUnpacking(t *testing.T) {
 					PacketNumber:     protocol.PacketNumber(0x1337),
 					KeyPhaseBit:      protocol.KeyPhaseZero,
 				},
-				Raw:    qlog.RawInfo{Length: int(packet.Size()), PayloadLength: 0},
+				Raw:    qlog.RawInfo{Length: int(packet.Size()), PayloadLength: 1},
 				Frames: []qlog.Frame{},
 				ECN:    qlog.ECT1,
 			},

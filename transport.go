@@ -735,9 +735,8 @@ func (t *Transport) handleNonQUICPacket(p receivedPacket) {
 	case t.nonQUICPackets <- p:
 	default:
 		if t.Tracer != nil {
-			t.Tracer.RecordEvent(qlog.PacketDropped{
-				Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
-				Trigger: qlog.PacketDropDOSPrevention,
+			t.Tracer.RecordEvent(qlog.UDPDatagramDropped{
+				Raw: qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
 			})
 		}
 	}

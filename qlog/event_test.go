@@ -718,6 +718,12 @@ func TestPacketDropped(t *testing.T) {
 	}`, ev)
 }
 
+func TestUDPDatagramDropped(t *testing.T) {
+	name, ev := testEventEncoding(t, &UDPDatagramDropped{Raw: RawInfo{Length: 1337, PayloadLength: OmitLength}})
+	require.Equal(t, "quic:udp_datagram_dropped", name)
+	require.JSONEq(t, `{"raw": {"length": 1337}}`, ev)
+}
+
 func TestDatagramDropped(t *testing.T) {
 	name, ev := testEventEncoding(t, &DatagramDropped{
 		Direction: DirectionReceiving,

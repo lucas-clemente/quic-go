@@ -1009,6 +1009,10 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 
 	earliestLossTime, encLevel := h.getLossTimeAndSpace()
 	if !earliestLossTime.IsZero() {
+		// the path probe timer can expire before the loss time
+		if earliestLossTime.After(now) {
+			return nil
+		}
 		if h.logger.Debug() {
 			h.logger.Debugf("Loss detection alarm fired in loss timer mode. Loss time: %s", earliestLossTime)
 		}
@@ -1044,7 +1048,7 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 	}
 
 	ptoTime, encLevel := h.getPTOTimeAndSpace(now)
-	if ptoTime.IsZero() {
+	if ptoTime.IsZero() || ptoTime.After(now) {
 		return nil
 	}
 	ps := h.getPacketNumberSpace(encLevel.PacketNumberSpace())

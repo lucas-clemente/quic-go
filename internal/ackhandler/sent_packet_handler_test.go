@@ -1765,7 +1765,7 @@ func TestSentPacketHandlerPathProbeAckAndLoss(t *testing.T) {
 	pn1 := sendPacket(t, now, true)
 	t1 := now
 	now = now.Add(100 * time.Millisecond)
-	_ = sendPacket(t, now, true)
+	pn2 := sendPacket(t, now, true)
 	t2 := now
 	now = now.Add(100 * time.Millisecond)
 	pn3 := sendPacket(t, now, true)
@@ -1787,6 +1787,12 @@ func TestSentPacketHandlerPathProbeAckAndLoss(t *testing.T) {
 	require.Empty(t, packets.Lost)
 
 	require.Equal(t, t2.Add(pathProbePacketLossTimeout), sph.GetLossDetectionTimeout())
+
+	// the path probe timer expires before the PTO: no PTO probes are sent
+	sendPacket(t, t2.Add(pathProbePacketLossTimeout-rtt), false)
+	require.NoError(t, sph.OnLossDetectionTimeout(t2.Add(pathProbePacketLossTimeout)))
+	require.Equal(t, []protocol.PacketNumber{pn2}, packets.Lost)
+	require.Equal(t, SendAny, sph.SendMode(t2.Add(pathProbePacketLossTimeout)))
 }
 
 // The packet tracking logic is pretty complex.

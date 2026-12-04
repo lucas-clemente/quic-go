@@ -297,7 +297,12 @@ func TestSentPacketHandlerRTTAckEliciting(t *testing.T) {
 	require.Zero(t, getPacketsInFlight())
 	require.Zero(t, getBytesInFlight())
 
+	eventRecorder.Clear()
 	sph.MigratedPath(now, 1200)
+	require.Equal(t,
+		[]qlogwriter.Event{qlog.MetricsUpdated{CongestionWindow: 32 * 1200}},
+		eventRecorder.Events(qlog.MetricsUpdated{}),
+	)
 	eventRecorder.Clear()
 	sendPacket(t, now, 1200, true)
 	metrics := eventRecorder.Events(qlog.MetricsUpdated{})
@@ -686,6 +691,14 @@ func TestSentPacketHandlerDelayBasedLossDetection(t *testing.T) {
 	require.Len(t, packets.Lost, 1)
 	sph.OnLossDetectionTimeout(sph.GetLossDetectionTimeout())
 	require.Equal(t, []protocol.PacketNumber{pn1, pn2, pn3}, packets.Lost)
+	metrics := eventRecorder.Events(qlog.MetricsUpdated{})
+	require.Equal(t, qlog.MetricsUpdated{
+		MinRTT:           rtt,
+		SmoothedRTT:      rtt,
+		LatestRTT:        rtt,
+		RTTVariance:      rtt / 2,
+		CongestionWindow: 32 * 1200 * 7 / 10,
+	}, metrics[len(metrics)-1])
 	lost := eventRecorder.Events(qlog.PacketLost{})
 	require.Len(t, lost, 3)
 	for _, ev := range lost {
@@ -1273,6 +1286,7 @@ func TestSentPacketHandlerPacketNumberSpacesPTO(t *testing.T) {
 }
 
 func TestSentPacketHandler0RTT(t *testing.T) {
+	var eventRecorder events.Recorder
 	sph := NewSentPacketHandler(
 		0,
 		1200,
@@ -1282,7 +1296,7 @@ func TestSentPacketHandler0RTT(t *testing.T) {
 		false,
 		nil,
 		protocol.PerspectiveClient,
-		nil,
+		&eventRecorder,
 		utils.DefaultLogger,
 	)
 
@@ -1317,6 +1331,12 @@ func TestSentPacketHandler0RTT(t *testing.T) {
 	now = timeout.Add(100 * time.Millisecond)
 	sph.DropPackets(protocol.Encryption0RTT, now)
 	require.Equal(t, protocol.ByteCount(3000), sph.(*sentPacketHandler).getBytesInFlight())
+	metrics := eventRecorder.Events(qlog.MetricsUpdated{})
+	require.Equal(t, qlog.MetricsUpdated{
+		CongestionWindow: 32 * 1200,
+		BytesInFlight:    3000,
+		PacketsInFlight:  3,
+	}, metrics[len(metrics)-1])
 	// 0-RTT are discarded, not lost
 	require.Empty(t, appDataPackets.Lost)
 	_, err := sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(zeroRTT1, zeroRTT2, oneRTT1, oneRTT2)}, protocol.Encryption1RTT, now)
@@ -1431,6 +1451,7 @@ func TestSentPacketHandlerRetry(t *testing.T) {
 func testSentPacketHandlerRetry(t *testing.T, rtt, expectedRTT time.Duration) {
 	var initialPackets, appDataPackets packetTracker
 
+	var eventRecorder events.Recorder
 	rttStats := utils.NewRTTStats()
 	sph := NewSentPacketHandler(
 		0,
@@ -1441,7 +1462,7 @@ func testSentPacketHandlerRetry(t *testing.T, rtt, expectedRTT time.Duration) {
 		false,
 		nil,
 		protocol.PerspectiveClient,
-		nil,
+		&eventRecorder,
 		utils.DefaultLogger,
 	)
 
@@ -1474,6 +1495,14 @@ func testSentPacketHandlerRetry(t *testing.T, rtt, expectedRTT time.Duration) {
 	// the RTT measurement is taken from the first packet sent
 	require.Equal(t, expectedRTT, rttStats.SmoothedRTT())
 	require.Zero(t, sph.(*sentPacketHandler).getBytesInFlight())
+	metrics := eventRecorder.Events(qlog.MetricsUpdated{})
+	require.Equal(t, qlog.MetricsUpdated{
+		MinRTT:           expectedRTT,
+		SmoothedRTT:      expectedRTT,
+		LatestRTT:        expectedRTT,
+		RTTVariance:      expectedRTT / 2,
+		CongestionWindow: 32 * 1200,
+	}, metrics[len(metrics)-1])
 
 	// packet numbers continue increasing
 	initialPN, _ := sph.PeekPacketNumber(protocol.PacketNumberSpaceInitial)
@@ -1484,6 +1513,7 @@ func testSentPacketHandlerRetry(t *testing.T, rtt, expectedRTT time.Duration) {
 }
 
 func TestSentPacketHandlerRetryAfterPTO(t *testing.T) {
+	var eventRecorder events.Recorder
 	rttStats := utils.NewRTTStats()
 	sph := NewSentPacketHandler(
 		0,
@@ -1494,7 +1524,7 @@ func TestSentPacketHandlerRetryAfterPTO(t *testing.T) {
 		false,
 		nil,
 		protocol.PerspectiveClient,
-		nil,
+		&eventRecorder,
 		utils.DefaultLogger,
 	)
 
@@ -1521,6 +1551,8 @@ func TestSentPacketHandlerRetryAfterPTO(t *testing.T) {
 	require.Equal(t, []protocol.PacketNumber{pn1, pn2}, packets.Lost)
 	// no RTT measurement is taken, since the PTO timer fired
 	require.Equal(t, utils.DefaultInitialRTT, rttStats.SmoothedRTT())
+	metrics := eventRecorder.Events(qlog.MetricsUpdated{})
+	require.Equal(t, qlog.MetricsUpdated{CongestionWindow: 32 * 1200}, metrics[len(metrics)-1])
 }
 
 func TestSentPacketHandlerECN(t *testing.T) {

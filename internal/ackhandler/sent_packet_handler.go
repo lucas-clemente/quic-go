@@ -245,6 +245,9 @@ func (h *sentPacketHandler) DropPackets(encLevel protocol.EncryptionLevel, now m
 		h.removeFromBytesInFlight(p)
 		h.hist.Remove(pn)
 	}
+	if h.qlogger != nil {
+		h.qlogMetricsUpdated()
+	}
 	// drop the packet number space
 	//nolint:exhaustive // Not every packet number space can be dropped.
 	switch encLevel {
@@ -1029,6 +1032,9 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 		}
 		// Early retransmit or time loss detection
 		h.detectLostPackets(now, encLevel)
+		if h.qlogger != nil {
+			h.qlogMetricsUpdated()
+		}
 		h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
 		return nil
 	}
@@ -1237,11 +1243,11 @@ func (h *sentPacketHandler) ResetForRetry(now monotime.Time) {
 		if h.logger.Debug() {
 			h.logger.Debugf("\tupdated RTT: %s (σ: %s)", h.rttStats.SmoothedRTT(), h.rttStats.MeanDeviation())
 		}
-		if h.qlogger != nil {
-			h.qlogMetricsUpdated()
-		}
 	}
 	h.hist = *newSentPacketHistory()
+	if h.qlogger != nil {
+		h.qlogMetricsUpdated()
+	}
 	h.handshakePNs.Initial = h.handshakePNs.Initial[:0]
 	h.handshakePNs.Handshake = h.handshakePNs.Handshake[:0]
 	h.initialPackets = newPacketNumberSpace()
@@ -1289,5 +1295,8 @@ func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSi
 		h.ecnTracker.MigratedPath(oldPathDrainTime)
 	}
 	h.qlogRecoveryParametersSet(true)
+	if h.qlogger != nil {
+		h.qlogMetricsUpdated()
+	}
 	h.setLossDetectionTimer(now)
 }

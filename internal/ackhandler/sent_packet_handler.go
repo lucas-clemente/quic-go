@@ -1032,6 +1032,9 @@ func (h *sentPacketHandler) OnLossDetectionTimeout(now monotime.Time) error {
 	// actually packets outstanding.
 	if h.bytesInFlight == 0 && !h.peerCompletedAddressValidation {
 		h.ptoCount++
+		if h.qlogger != nil {
+			h.qlogger.RecordEvent(qlog.PTOCountUpdated{PTOCount: h.ptoCount})
+		}
 		h.numProbesToSend++
 		if h.initialPackets != nil {
 			h.ptoMode = SendPTOInitial

@@ -3191,15 +3191,8 @@ func TestConnectionRetryAfterReceivedPacket(t *testing.T) {
 	require.True(t, wasProcessed)
 
 	require.Len(t, eventRecorder.Events(qlog.PacketReceived{}), 1)
-	require.Equal(t,
-		[]qlogwriter.Event{
-			qlog.VersionInformation{
-				ChosenVersion:  protocol.Version1,
-				ClientVersions: tc.conn.config.Versions,
-			},
-		},
-		eventRecorder.Events(qlog.VersionInformation{}),
-	)
+	// the client logs version_information when sending its first Initial
+	require.Empty(t, eventRecorder.Events(qlog.VersionInformation{}))
 	eventRecorder.Clear()
 
 	// receive a retry

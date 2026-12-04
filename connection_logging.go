@@ -156,7 +156,7 @@ func (c *Conn) logShortHeaderPacketWithDatagramPayloadChecksum(p shortHeaderPack
 			},
 			Raw: qlog.RawInfo{
 				Length:        int(size),
-				PayloadLength: int(size - wire.ShortHeaderLen(p.DestConnID, p.PacketNumberLen)),
+				PayloadLength: int(p.PayloadLength),
 			},
 			DatagramPayloadChecksum: datagramPayloadChecksum,
 			Frames:                  fs,

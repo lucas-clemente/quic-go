@@ -1279,7 +1279,7 @@ func (c *Conn) handleShortHeaderPacket(
 				},
 				Raw: qlog.RawInfo{
 					Length:        int(p.Size()),
-					PayloadLength: int(p.Size() - wire.ShortHeaderLen(destConnID, pnLen)),
+					PayloadLength: len(data),
 				},
 				DatagramPayloadChecksum: datagramPayloadChecksum,
 				Frames:                  frames,

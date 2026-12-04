@@ -70,6 +70,7 @@ type shortHeaderPacket struct {
 	DestConnID      protocol.ConnectionID
 	PacketNumberLen protocol.PacketNumberLen
 	KeyPhase        protocol.KeyPhaseBit
+	PayloadLength   protocol.ByteCount // excluding the AEAD tag
 }
 
 func (p *shortHeaderPacket) IsAckEliciting() bool { return ackhandler.HasAckElicitingFrames(p.Frames) }
@@ -1000,6 +1001,7 @@ func (p *packetPacker) appendShortHeaderPacket(
 	if err != nil {
 		return shortHeaderPacket{}, err
 	}
+	payloadLen := protocol.ByteCount(len(raw)) - payloadOffset
 	if !isMTUProbePacket {
 		if size := protocol.ByteCount(len(raw) + sealer.Overhead()); size > maxPacketSize {
 			return shortHeaderPacket{}, fmt.Errorf("PacketPacker BUG: packet too large (%d bytes, allowed %d bytes)", size, maxPacketSize)
@@ -1020,6 +1022,7 @@ func (p *packetPacker) appendShortHeaderPacket(
 		Ack:                  pl.ack,
 		Length:               protocol.ByteCount(len(raw)),
 		DestConnID:           connID,
+		PayloadLength:        payloadLen,
 		IsPathMTUProbePacket: isMTUProbePacket,
 	}, nil
 }

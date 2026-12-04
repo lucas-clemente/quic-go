@@ -382,7 +382,10 @@ func TestSentPacketHandlerCongestionAcrossPacketNumberSpaces(t *testing.T) {
 	require.Equal(t, protocol.PacketNumber(6), appDataPN)
 
 	ackPacket(4, protocol.EncryptionInitial)
-	require.Contains(t, eventRecorder.Events(qlog.CongestionStateUpdated{}), qlog.CongestionStateUpdated{State: qlog.CongestionStateRecovery})
+	require.Contains(t,
+		eventRecorder.Events(qlog.CongestionStateUpdated{}),
+		qlog.CongestionStateUpdated{State: qlog.CongestionStateRecovery, Trigger: "packet_loss"},
+	)
 	eventRecorder.Clear()
 	// ACKs for packets sent before the loss was detected don't end recovery,
 	// even when they belong to another packet number space.

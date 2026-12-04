@@ -967,7 +967,8 @@ func (e TimerUpdated) Encode(enc *jsontext.Encoder, t time.Time) error {
 }
 
 type CongestionStateUpdated struct {
-	State CongestionState
+	State   CongestionState
+	Trigger string
 }
 
 func (e CongestionStateUpdated) Name() string { return "quic:congestion_state_updated" }
@@ -977,6 +978,10 @@ func (e CongestionStateUpdated) Encode(enc *jsontext.Encoder, _ time.Time) error
 	h.WriteToken(jsontext.BeginObject)
 	h.WriteToken(jsontext.String("new"))
 	h.WriteToken(jsontext.String(e.State.String()))
+	if e.Trigger != "" {
+		h.WriteToken(jsontext.String("trigger"))
+		h.WriteToken(jsontext.String(e.Trigger))
+	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err
 }

@@ -35,7 +35,7 @@ func TestHeaderInitial(t *testing.T) {
 			"packet_type": "initial",
 			"packet_number": 42,
 			"scid": "",
-			"version": "decafbad"
+			"version": {"value": "decafbad"}
 		}`,
 	)
 }
@@ -55,7 +55,7 @@ func TestHeaderInitialWithToken(t *testing.T) {
 			"packet_number": 1337,
 			"dcid": "55667788",
 			"scid": "11223344",
-			"version": "decafbad",
+			"version": {"value": "decafbad"},
 			"token": {"raw": {"data": "deadbeef"}}
 		}`,
 	)
@@ -68,7 +68,7 @@ func TestHeaderLongPacketNumbers(t *testing.T) {
 			`{
 				"packet_type": "handshake",
 				"packet_number": 0,
-				"version": "1"
+				"version": {"value": "00000001", "name": "v1"}
 			}`,
 		)
 	})
@@ -80,7 +80,7 @@ func TestHeaderLongPacketNumbers(t *testing.T) {
 			protocol.InvalidPacketNumber,
 			`{
 				"packet_type": "handshake",
-				"version": "1"
+				"version": {"value": "00000001", "name": "v1"}
 			}`,
 		)
 	})
@@ -111,7 +111,7 @@ func TestHeaderRetry(t *testing.T) {
 			"dcid": "5566778899",
 			"scid": "11223344",
 			"token": {"raw": {"data": "deadbeef"}},
-			"version": "decafbad"
+			"version": {"value": "decafbad"}
 		}`,
 	)
 }

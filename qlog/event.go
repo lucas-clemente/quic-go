@@ -35,13 +35,41 @@ func (h *encoderHelper) WriteIPAddressPort(addr netip.AddrPort) {
 	h.WriteToken(jsontext.EndObject)
 }
 
+func (h *encoderHelper) WriteVersion(v Version) {
+	h.WriteToken(jsontext.BeginObject)
+	h.WriteToken(jsontext.String("value"))
+	h.WriteToken(jsontext.String(fmt.Sprintf("%08x", uint32(v))))
+	if name := versionName(v); name != "" {
+		h.WriteToken(jsontext.String("name"))
+		h.WriteToken(jsontext.String(name))
+	}
+	h.WriteToken(jsontext.EndObject)
+}
+
+func versionName(v Version) string {
+	//nolint:exhaustive // Other versions have no name.
+	switch v {
+	case 0:
+		return "version_negotiation"
+	case protocol.Version1:
+		return "v1"
+	case protocol.Version2:
+		return "v2"
+	default:
+		if v&0x0f0f0f0f == 0x0a0a0a0a {
+			return "reserved"
+		}
+		return ""
+	}
+}
+
 type versions []Version
 
 func (v versions) encode(enc *jsontext.Encoder) error {
 	h := encoderHelper{enc: enc}
 	h.WriteToken(jsontext.BeginArray)
 	for _, e := range v {
-		h.WriteToken(jsontext.String(fmt.Sprintf("%x", uint32(e))))
+		h.WriteVersion(e)
 	}
 	h.WriteToken(jsontext.EndArray)
 	return h.err
@@ -180,7 +208,7 @@ func (e VersionInformation) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	}
 	if e.ChosenVersion != 0 {
 		h.WriteToken(jsontext.String("chosen_version"))
-		h.WriteToken(jsontext.String(fmt.Sprintf("%x", uint32(e.ChosenVersion))))
+		h.WriteVersion(e.ChosenVersion)
 	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err

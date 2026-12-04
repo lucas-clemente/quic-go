@@ -36,8 +36,8 @@ func setupEndpoints(t *testing.T, serverRTTStats *utils.RTTStats) (client, serve
 	rand.Read(trafficSecret1)
 	rand.Read(trafficSecret2)
 
-	client = newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, protocol.Version1)
-	server = newUpdatableAEAD(serverRTTStats, &eventRecorder, utils.DefaultLogger, protocol.Version1)
+	client = newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, protocol.PerspectiveClient, protocol.Version1)
+	server = newUpdatableAEAD(serverRTTStats, &eventRecorder, utils.DefaultLogger, protocol.PerspectiveServer, protocol.Version1)
 	client.SetReadKey(cs, trafficSecret2)
 	client.SetWriteKey(cs, trafficSecret1)
 	server.SetReadKey(cs, trafficSecret1)
@@ -45,34 +45,12 @@ func setupEndpoints(t *testing.T, serverRTTStats *utils.RTTStats) (client, serve
 	return client, server, &eventRecorder
 }
 
-func bothSides(ev qlogwriter.Event) []qlogwriter.Event {
-	switch ev := ev.(type) {
-	case qlog.KeyDiscarded:
-		return []qlogwriter.Event{
-			qlog.KeyDiscarded{
-				KeyType:  qlog.KeyTypeClient1RTT,
-				KeyPhase: ev.KeyPhase,
-			},
-			qlog.KeyDiscarded{
-				KeyType:  qlog.KeyTypeServer1RTT,
-				KeyPhase: ev.KeyPhase,
-			},
-		}
-	case qlog.KeyUpdated:
-		return []qlogwriter.Event{
-			qlog.KeyUpdated{
-				KeyType:  qlog.KeyTypeClient1RTT,
-				KeyPhase: ev.KeyPhase,
-				Trigger:  ev.Trigger,
-			},
-			qlog.KeyUpdated{
-				KeyType:  qlog.KeyTypeServer1RTT,
-				KeyPhase: ev.KeyPhase,
-				Trigger:  ev.Trigger,
-			},
-		}
-	default:
-		panic("unexpected event type: " + ev.Name())
+// serverKeyUpdate returns the events the server logs when updating to the given key phase.
+func serverKeyUpdate(phase protocol.KeyPhase, trigger qlog.KeyUpdateTrigger) []qlogwriter.Event {
+	return []qlogwriter.Event{
+		qlog.KeyDiscarded{KeyType: qlog.KeyTypeServer1RTT, KeyPhase: phase - 1},
+		qlog.KeyUpdated{KeyType: qlog.KeyTypeClient1RTT, KeyPhase: phase, Trigger: trigger},
+		qlog.KeyUpdated{KeyType: qlog.KeyTypeServer1RTT, KeyPhase: phase, Trigger: trigger},
 	}
 }
 
@@ -105,7 +83,7 @@ func TestChaChaTestVector(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(fmt.Sprintf("QUIC %s", tc.version), func(t *testing.T) {
 			secret := splitHexString(t, "9ac312a7f877468ebe69422748ad00a1 5443f18203a07d6060f688f30f21632b")
-			aead := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, tc.version)
+			aead := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, protocol.PerspectiveClient, tc.version)
 			chacha := getCipherSuite(tls.TLS_CHACHA20_POLY1305_SHA256)
 			require.Equal(t, tls.TLS_CHACHA20_POLY1305_SHA256, chacha.ID)
 			aead.SetReadKey(chacha, secret)
@@ -121,7 +99,7 @@ func TestChaChaTestVector(t *testing.T) {
 			require.Equal(t, tc.expectedPacket, packet)
 
 			aead.SetHandshakeConfirmed()
-			peer := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, tc.version)
+			peer := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, protocol.PerspectiveServer, tc.version)
 			peer.SetWriteKey(chacha, tc.nextTrafficSecret)
 			header = splitHexString(t, "4600bff5")
 			payload = peer.Seal(nil, plaintext, 654360565, header)
@@ -143,8 +121,8 @@ func TestUpdatableAEADHeaderProtection(t *testing.T) {
 				rand.Read(trafficSecret1)
 				rand.Read(trafficSecret2)
 
-				client := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, v)
-				server := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, v)
+				client := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, protocol.PerspectiveClient, v)
+				server := newUpdatableAEAD(utils.NewRTTStats(), nil, utils.DefaultLogger, protocol.PerspectiveServer, v)
 				client.SetReadKey(cs, trafficSecret2)
 				client.SetWriteKey(cs, trafficSecret1)
 				server.SetReadKey(cs, trafficSecret1)
@@ -181,8 +159,8 @@ func TestUpdatableAEADEncryptDecryptMessage(t *testing.T) {
 				rand.Read(trafficSecret1)
 				rand.Read(trafficSecret2)
 
-				client := newUpdatableAEAD(&rttStats, nil, utils.DefaultLogger, v)
-				server := newUpdatableAEAD(&rttStats, nil, utils.DefaultLogger, v)
+				client := newUpdatableAEAD(&rttStats, nil, utils.DefaultLogger, protocol.PerspectiveClient, v)
+				server := newUpdatableAEAD(&rttStats, nil, utils.DefaultLogger, protocol.PerspectiveServer, v)
 				client.SetReadKey(cs, trafficSecret2)
 				client.SetWriteKey(cs, trafficSecret1)
 				server.SetReadKey(cs, trafficSecret1)
@@ -299,7 +277,7 @@ func TestReorderedPacketAfterKeyUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{Trigger: qlog.KeyUpdateRemote, KeyPhase: 1}),
+		serverKeyUpdate(1, qlog.KeyUpdateRemote),
 		eventRecorder.Events(),
 	)
 
@@ -355,7 +333,7 @@ func TestDropsKeys3PTOsAfterKeyUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateRemote}),
+		serverKeyUpdate(1, qlog.KeyUpdateRemote),
 		eventRecorder.Events(),
 	)
 	eventRecorder.Clear()
@@ -364,7 +342,7 @@ func TestDropsKeys3PTOsAfterKeyUpdate(t *testing.T) {
 	_, err = server.Open(nil, encrypted02, now.Add(3*pto).Add(time.Nanosecond), 0x43, protocol.KeyPhaseZero, []byte(ad))
 	require.ErrorIs(t, err, ErrKeysDropped)
 	require.Equal(t,
-		bothSides(qlog.KeyDiscarded{KeyPhase: 0}),
+		[]qlogwriter.Event{qlog.KeyDiscarded{KeyType: qlog.KeyTypeClient1RTT, KeyPhase: 0}},
 		eventRecorder.Events(),
 	)
 }
@@ -382,7 +360,7 @@ func TestAllowsFirstKeyUpdateImmediately(t *testing.T) {
 	_, err = server.Open(nil, encrypted, monotime.Now(), 0x1337, protocol.KeyPhaseOne, []byte(ad))
 	require.NoError(t, err)
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateRemote}),
+		serverKeyUpdate(1, qlog.KeyUpdateRemote),
 		serverTracer.Events(),
 	)
 }
@@ -433,7 +411,7 @@ func TestInitiateKeyUpdateAfterSendingMaxPackets(t *testing.T) {
 	// the first update is allowed without receiving an acknowledgement
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateLocal}),
+		serverKeyUpdate(1, qlog.KeyUpdateLocal),
 		eventRecorder.Events(),
 	)
 	eventRecorder.Clear()
@@ -457,8 +435,8 @@ func TestInitiateKeyUpdateAfterSendingMaxPackets(t *testing.T) {
 	require.Equal(t, protocol.KeyPhaseZero, server.KeyPhase())
 	require.Equal(t,
 		append(
-			bothSides(qlog.KeyDiscarded{KeyPhase: 0}),
-			bothSides(qlog.KeyUpdated{KeyPhase: 2, Trigger: qlog.KeyUpdateLocal})...,
+			[]qlogwriter.Event{qlog.KeyDiscarded{KeyType: qlog.KeyTypeClient1RTT, KeyPhase: 0}},
+			serverKeyUpdate(2, qlog.KeyUpdateLocal)...,
 		),
 		eventRecorder.Events(),
 	)
@@ -479,7 +457,7 @@ func TestKeyUpdateEnforceACKKeyPhase(t *testing.T) {
 	}
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateLocal}),
+		serverKeyUpdate(1, qlog.KeyUpdateLocal),
 		eventRecorder.Events(),
 	)
 	eventRecorder.Clear()
@@ -528,7 +506,7 @@ func TestKeyUpdateAfterOpeningMaxPackets(t *testing.T) {
 	// the first update is allowed without receiving an acknowledgement
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateLocal}),
+		serverKeyUpdate(1, qlog.KeyUpdateLocal),
 		eventRecorder.Events(),
 	)
 	eventRecorder.Clear()
@@ -550,8 +528,8 @@ func TestKeyUpdateAfterOpeningMaxPackets(t *testing.T) {
 	require.Equal(t, protocol.KeyPhaseZero, server.KeyPhase())
 	require.Equal(t,
 		append(
-			bothSides(qlog.KeyDiscarded{KeyPhase: 0}),
-			bothSides(qlog.KeyUpdated{KeyPhase: 2, Trigger: qlog.KeyUpdateLocal})...,
+			[]qlogwriter.Event{qlog.KeyDiscarded{KeyType: qlog.KeyTypeClient1RTT, KeyPhase: 0}},
+			serverKeyUpdate(2, qlog.KeyUpdateLocal)...,
 		),
 		eventRecorder.Events(),
 	)
@@ -579,7 +557,7 @@ func TestKeyUpdateKeyPhaseSkipping(t *testing.T) {
 	}
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateLocal}),
+		serverKeyUpdate(1, qlog.KeyUpdateLocal),
 		eventRecorder.Events(),
 	)
 	eventRecorder.Clear()
@@ -612,7 +590,7 @@ func TestFastKeyUpdatesByPeer(t *testing.T) {
 	require.NoError(t, server.SetLargestAcked(0))
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateLocal}),
+		serverKeyUpdate(1, qlog.KeyUpdateLocal),
 		eventRecorder.Events(),
 	)
 	eventRecorder.Clear()
@@ -636,8 +614,8 @@ func TestFastKeyUpdatesByPeer(t *testing.T) {
 	require.Equal(t, protocol.KeyPhaseZero, server.KeyPhase())
 	require.Equal(t,
 		append(
-			bothSides(qlog.KeyDiscarded{KeyPhase: 0}),
-			bothSides(qlog.KeyUpdated{KeyPhase: 2, Trigger: qlog.KeyUpdateRemote})...,
+			[]qlogwriter.Event{qlog.KeyDiscarded{KeyType: qlog.KeyTypeClient1RTT, KeyPhase: 0}},
+			serverKeyUpdate(2, qlog.KeyUpdateRemote)...,
 		),
 		eventRecorder.Events(),
 	)
@@ -665,7 +643,7 @@ func TestFastKeyUpdateByUs(t *testing.T) {
 	require.NoError(t, server.SetLargestAcked(0))
 	require.Equal(t, protocol.KeyPhaseOne, server.KeyPhase())
 	require.Equal(t,
-		bothSides(qlog.KeyUpdated{KeyPhase: 1, Trigger: qlog.KeyUpdateLocal}),
+		serverKeyUpdate(1, qlog.KeyUpdateLocal),
 		eventRecorder.Events(),
 	)
 	eventRecorder.Clear()
@@ -685,8 +663,8 @@ func TestFastKeyUpdateByUs(t *testing.T) {
 	require.Equal(t, protocol.KeyPhaseZero, server.KeyPhase())
 	require.Equal(t,
 		append(
-			bothSides(qlog.KeyDiscarded{KeyPhase: 0}),
-			bothSides(qlog.KeyUpdated{KeyPhase: 2, Trigger: qlog.KeyUpdateLocal})...,
+			[]qlogwriter.Event{qlog.KeyDiscarded{KeyType: qlog.KeyTypeClient1RTT, KeyPhase: 0}},
+			serverKeyUpdate(2, qlog.KeyUpdateLocal)...,
 		),
 		eventRecorder.Events(),
 	)
@@ -708,8 +686,8 @@ func getClientAndServer() (client, server *updatableAEAD) {
 
 	cs := cipherSuites[0]
 	rttStats := utils.NewRTTStats()
-	client = newUpdatableAEAD(rttStats, nil, utils.DefaultLogger, protocol.Version1)
-	server = newUpdatableAEAD(rttStats, nil, utils.DefaultLogger, protocol.Version1)
+	client = newUpdatableAEAD(rttStats, nil, utils.DefaultLogger, protocol.PerspectiveClient, protocol.Version1)
+	server = newUpdatableAEAD(rttStats, nil, utils.DefaultLogger, protocol.PerspectiveServer, protocol.Version1)
 	client.SetReadKey(cs, trafficSecret2)
 	client.SetWriteKey(cs, trafficSecret1)
 	server.SetReadKey(cs, trafficSecret1)

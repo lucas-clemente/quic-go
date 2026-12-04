@@ -466,6 +466,26 @@ func (e PacketDropped) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	return h.err
 }
 
+// UDPDatagramDropped is the quic:udp_datagram_dropped event.
+type UDPDatagramDropped struct {
+	Raw RawInfo // describes the UDP payload
+}
+
+var _ qlogwriter.Event = UDPDatagramDropped{}
+
+func (e UDPDatagramDropped) Name() string { return "quic:udp_datagram_dropped" }
+
+func (e UDPDatagramDropped) Encode(enc *jsontext.Encoder, _ time.Time) error {
+	h := encoderHelper{enc: enc}
+	h.WriteToken(jsontext.BeginObject)
+	h.WriteToken(jsontext.String("raw"))
+	if err := e.Raw.encode(enc); err != nil {
+		return err
+	}
+	h.WriteToken(jsontext.EndObject)
+	return h.err
+}
+
 // DatagramDropped is the quic:datagram_dropped event.
 type DatagramDropped struct {
 	Direction Direction

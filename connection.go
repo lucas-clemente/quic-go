@@ -1747,18 +1747,10 @@ func (c *Conn) handleUnpackedLongHeaderPacket(
 ) error {
 	if !c.receivedFirstPacket {
 		c.receivedFirstPacket = true
-		if !c.versionNegotiated && c.qlogger != nil {
-			var clientVersions, serverVersions []Version
-			switch c.perspective {
-			case protocol.PerspectiveClient:
-				clientVersions = c.config.Versions
-			case protocol.PerspectiveServer:
-				serverVersions = c.config.Versions
-			}
+		if c.perspective == protocol.PerspectiveServer && c.qlogger != nil {
 			c.qlogger.RecordEvent(qlog.VersionInformation{
 				ChosenVersion:  c.version,
-				ClientVersions: clientVersions,
-				ServerVersions: serverVersions,
+				ServerVersions: c.config.Versions,
 			})
 		}
 		// The server can change the source connection ID with the first Handshake packet.
@@ -2657,6 +2649,13 @@ func (c *Conn) sendPackets(now monotime.Time) error {
 			return err
 		}
 		if !c.sentFirstPacket && c.perspective == protocol.PerspectiveClient && c.qlogger != nil {
+			// after Version Negotiation, this was logged when processing the VN packet
+			if !c.versionNegotiated {
+				c.qlogger.RecordEvent(qlog.VersionInformation{
+					ChosenVersion:  c.version,
+					ClientVersions: c.config.Versions,
+				})
+			}
 			c.qlogger.RecordEvent(qlog.ConnectionStateUpdated{State: qlog.ConnectionStateAttempted})
 		}
 		c.sentFirstPacket = true

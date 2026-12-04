@@ -149,6 +149,10 @@ func TestClientSupportsMoreVersionsThanServer(t *testing.T) {
 			[]qlogwriter.Event{
 				qlog.VersionInformation{
 					ClientVersions: clientVersions,
+					ChosenVersion:  clientVersions[0],
+				},
+				qlog.VersionInformation{
+					ClientVersions: clientVersions,
 					ServerVersions: supportedVersionInclGreased,
 					ChosenVersion:  expectedVersion,
 				},

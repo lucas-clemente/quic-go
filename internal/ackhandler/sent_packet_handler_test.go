@@ -980,7 +980,7 @@ func testSentPacketHandlerPTO(t *testing.T, encLevel protocol.EncryptionLevel, p
 			)
 			eventRecorder.Clear()
 		} else {
-			sph.SentPacket(ti, pn, protocol.InvalidPacketNumber, nil, nil, encLevel, protocol.ECNNon, 1000, true, false)
+			sph.SentPacket(ti, pn, protocol.InvalidPacketNumber, nil, nil, encLevel, protocol.ECNNon, 1000, false, false)
 			require.Empty(t, eventRecorder.Events(qlog.TimerUpdated{}))
 		}
 		return pn
@@ -1111,7 +1111,17 @@ func testSentPacketHandlerPTO(t *testing.T, encLevel protocol.EncryptionLevel, p
 	require.NoError(t, err)
 	require.Equal(t, []protocol.PacketNumber{pns[7]}, packets.Acked)
 	require.Equal(t, []protocol.PacketNumber{pns[4], pns[6]}, packets.Lost)
-	require.Len(t, eventRecorder.Events(qlog.PacketLost{}), 2)
+	// pns[3] and pns[5] are non-ack-eliciting
+	pt := qlog.EncryptionLevelToPacketType(encLevel)
+	require.Equal(t,
+		[]qlogwriter.Event{
+			qlog.PacketLost{Header: qlog.PacketHeader{PacketType: pt, PacketNumber: pns[3]}, Trigger: qlog.PacketLossTimeThreshold},
+			qlog.PacketLost{Header: qlog.PacketHeader{PacketType: pt, PacketNumber: pns[4]}, Trigger: qlog.PacketLossTimeThreshold},
+			qlog.PacketLost{Header: qlog.PacketHeader{PacketType: pt, PacketNumber: pns[5]}, Trigger: qlog.PacketLossTimeThreshold},
+			qlog.PacketLost{Header: qlog.PacketHeader{PacketType: pt, PacketNumber: pns[6]}, Trigger: qlog.PacketLossTimeThreshold},
+		},
+		eventRecorder.Events(qlog.PacketLost{}),
+	)
 	require.Equal(t,
 		[]qlogwriter.Event{
 			qlog.PTOCountUpdated{PTOCount: 0},

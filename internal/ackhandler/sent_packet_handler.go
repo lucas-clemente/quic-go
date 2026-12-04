@@ -927,7 +927,7 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
 		var packetLost bool
 		if !p.SendTime.After(lostSendTime) {
 			packetLost = true
-			if !p.IsPathProbePacket && p.IsAckEliciting() {
+			if !p.IsPathProbePacket {
 				if h.logger.Debug() {
 					h.logger.Debugf("\tlost packet %d (time threshold)", pn)
 				}
@@ -944,7 +944,7 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
 			}
 		} else if usePacketThreshold && distance >= packetThreshold {
 			packetLost = true
-			if !p.IsPathProbePacket && p.IsAckEliciting() {
+			if !p.IsPathProbePacket {
 				if h.logger.Debug() {
 					h.logger.Debugf("\tlost packet %d (reordering threshold)", pn)
 				}

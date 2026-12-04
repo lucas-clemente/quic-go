@@ -212,6 +212,8 @@ func encodeResetStreamFrame(enc *jsontext.Encoder, f *ResetStreamFrame) error {
 	}
 	h.WriteToken(jsontext.String("stream_id"))
 	h.WriteToken(jsontext.Int(int64(f.StreamID)))
+	h.WriteToken(jsontext.String("error"))
+	h.WriteToken(jsontext.String("unknown"))
 	h.WriteToken(jsontext.String("error_code"))
 	h.WriteToken(jsontext.Int(int64(f.ErrorCode)))
 	h.WriteToken(jsontext.String("final_size"))
@@ -231,6 +233,8 @@ func encodeStopSendingFrame(enc *jsontext.Encoder, f *StopSendingFrame) error {
 	h.WriteToken(jsontext.String("stop_sending"))
 	h.WriteToken(jsontext.String("stream_id"))
 	h.WriteToken(jsontext.Int(int64(f.StreamID)))
+	h.WriteToken(jsontext.String("error"))
+	h.WriteToken(jsontext.String("unknown"))
 	h.WriteToken(jsontext.String("error_code"))
 	h.WriteToken(jsontext.Int(int64(f.ErrorCode)))
 	h.WriteToken(jsontext.EndObject)

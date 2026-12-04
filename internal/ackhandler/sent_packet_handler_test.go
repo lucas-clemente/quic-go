@@ -576,6 +576,7 @@ func TestSentPacketHandlerAmplificationLimitClient(t *testing.T) {
 }
 
 func testSentPacketHandlerAmplificationLimitClient(t *testing.T, dropHandshake bool) {
+	var eventRecorder events.Recorder
 	sph := NewSentPacketHandler(
 		0,
 		1200,
@@ -585,7 +586,7 @@ func testSentPacketHandlerAmplificationLimitClient(t *testing.T, dropHandshake b
 		false,
 		nil,
 		protocol.PerspectiveClient,
-		nil,
+		&eventRecorder,
 		utils.DefaultLogger,
 	)
 
@@ -605,6 +606,7 @@ func testSentPacketHandlerAmplificationLimitClient(t *testing.T, dropHandshake b
 	sph.OnLossDetectionTimeout(monotime.Now())
 	require.Equal(t, SendPTOInitial, sph.SendMode(monotime.Now()))
 	require.NotZero(t, sph.GetLossDetectionTimeout())
+	require.Equal(t, []qlogwriter.Event{qlog.PTOCountUpdated{PTOCount: 1}}, eventRecorder.Events(qlog.PTOCountUpdated{}))
 
 	if dropHandshake {
 		// dropping the handshake packet number space completes the handshake,

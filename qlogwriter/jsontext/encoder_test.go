@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/quic-go/quic-go/qlogwriter/jsontext"
 
@@ -139,6 +140,10 @@ func TestEncoderEscapedStrings(t *testing.T) {
 		value := `value"\\\/\b\f\n\r\t\u0007\u001f`
 		testEncoderEscapedStrings(t, key, value)
 	})
+
+	t.Run("invalid UTF-8", func(t *testing.T) {
+		testEncoderEscapedStrings(t, "key\xff日本", "value\xe2\x82é\xc3")
+	})
 }
 
 func testEncoderEscapedStrings(t *testing.T, key, value string) {
@@ -150,6 +155,7 @@ func testEncoderEscapedStrings(t *testing.T, key, value string) {
 	enc.WriteToken(jsontext.EndObject)
 	expected, err := json.Marshal(map[string]string{key: value})
 	require.NoError(t, err)
+	require.True(t, utf8.Valid(buf.Bytes()))
 	require.JSONEq(t, string(expected), buf.String())
 }
 

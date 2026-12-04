@@ -70,7 +70,16 @@ quic-go always aims to support the latest two Go releases.
 
 ## Contributing
 
-We are always happy to welcome new contributors! We have a number of self-contained issues that are suitable for first-time contributors, they are tagged with [help wanted](https://github.com/quic-go/quic-go/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). If you have any questions, please feel free to reach out by opening an issue or leaving a comment.
+We only accept pull requests for:
+
+* **Trivial bug fixes:** a small fix for a single bug, with a test.
+* **Changes a maintainer asked for:** on an issue, before you started working on it.
+
+Reviewing a change often takes more time than writing it. For everything else, including new features, API changes, performance improvements, refactors and bug fixes that aren't trivial, please open an [issue](https://github.com/quic-go/quic-go/issues/new) instead. Tell us how you use quic-go and what problem you're trying to solve. If we decide to address it, we'll most likely implement it ourselves.
+
+Pull requests that don't fall into one of these categories will be closed without review. All contributions must follow our [AI usage policy](AI-POLICY.md).
+
+The best way to support the ongoing maintenance of quic-go is [sponsoring the project](https://github.com/sponsors/marten-seemann).
 
 ## Supported by
 

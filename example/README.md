@@ -10,7 +10,7 @@ Start the example HTTP/3 server:
 go run ./example
 ```
 
-By default it listens on `localhost:6121`. The `/demo/upload` endpoint accepts file uploads, `/demo/tiles` demonstrates the tile endpoint, and `/<number>` returns deterministic pseudo-random data of the requested size. For example, `/1024` returns 1024 bytes.
+By default it listens on `localhost:6121`. The `/demo/upload` endpoint accepts file uploads, `/demo/tiles` demonstrates the tile endpoint, and `/<number>` returns deterministic pseudo-random data of the requested size. The size must be between 1 and 1073741824 bytes inclusive; `/0` and larger values return HTTP 400. For example, `/1024` returns 1024 bytes.
 
 In another terminal, request that resource with the example HTTP/3 client:
 
@@ -18,7 +18,7 @@ In another terminal, request that resource with the example HTTP/3 client:
 go run ./example/client https://localhost:6121/1024
 ```
 
-The client trusts the test CA used by the example server. Use `-q` to print only the response size, `-insecure` to skip certificate verification, and `-keylog FILE` to write TLS keys for debugging.
+The client trusts the test CA used by the example server. Use `-q` to suppress the full response body and log only its size in the response-body message, `-insecure` to skip certificate verification, and `-keylog FILE` to write TLS keys for debugging.
 
 To serve a directory instead of the generated responses:
 

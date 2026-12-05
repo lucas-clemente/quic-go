@@ -152,7 +152,7 @@ func newCryptoSetup(
 	return &cryptoSetup{
 		initialSealer: initialSealer,
 		initialOpener: initialOpener,
-		aead:          newUpdatableAEAD(rttStats, qlogger, logger, version),
+		aead:          newUpdatableAEAD(rttStats, qlogger, logger, perspective, version),
 		events:        make([]Event, 0, 16),
 		ourParams:     tp,
 		rttStats:      rttStats,

@@ -1294,13 +1294,12 @@ func (c *Conn) handleShortHeaderPacket(
 	if err != nil {
 		return false, err
 	}
-	if pathChallenge != nil && c.perspective == protocol.PerspectiveClient {
-		if err := c.handlePathChallengeFrame(pathChallenge, path, p.rcvTime); err != nil {
-			return true, err
-		}
-	}
-
 	if !checkPath {
+		if pathChallenge != nil {
+			if err := c.handlePathChallengeFrame(pathChallenge, path, p.rcvTime); err != nil {
+				return true, err
+			}
+		}
 		return true, nil
 	}
 	destConnID, frames, shouldSwitchPath := c.pathManager.HandlePacket(p.remoteAddr, p.rcvTime, pathChallenge, isNonProbing)

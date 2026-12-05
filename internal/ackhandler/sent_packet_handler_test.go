@@ -1731,6 +1731,9 @@ func TestSentPacketHandlerPathProbe(t *testing.T) {
 	require.Zero(t, sph.(*sentPacketHandler).getBytesInFlight())
 	require.Equal(t, utils.DefaultInitialRTT, rttStats.SmoothedRTT())
 	require.Equal(t, []protocol.PacketNumber{pn1, pn2}, packets.Lost)
+	// the loss time of the old path is reset
+	sendPacket(t, now, false)
+	require.Equal(t, now.Add(rttStats.PTO(true)), sph.GetLossDetectionTimeout())
 }
 
 func TestSentPacketHandlerPathProbeAckAndLoss(t *testing.T) {

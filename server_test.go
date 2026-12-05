@@ -286,7 +286,7 @@ func TestServerPacketDropping(t *testing.T) {
 			conn,
 			p,
 			0x42,
-			"",
+			qlog.PacketTypeUnknown,
 			qlog.PacketDropUnsupportedVersion,
 		)
 	})
@@ -453,7 +453,7 @@ func testServerVersionNegotiation(t *testing.T, enabled bool) {
 			require.Equal(t,
 				[]qlogwriter.Event{
 					qlog.PacketDropped{
-						Header:  qlog.PacketHeader{PacketNumber: protocol.InvalidPacketNumber, Version: 0x42},
+						Header:  qlog.PacketHeader{PacketType: qlog.PacketTypeUnknown, PacketNumber: protocol.InvalidPacketNumber, Version: 0x42},
 						Raw:     qlog.RawInfo{Length: int(packet.Size()), PayloadLength: qlog.OmitLength},
 						Trigger: qlog.PacketDropUnsupportedVersion,
 					},

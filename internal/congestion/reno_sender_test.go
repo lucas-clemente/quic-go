@@ -8,6 +8,9 @@ import (
 	"github.com/quic-go/quic-go/internal/monotime"
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/utils"
+	"github.com/quic-go/quic-go/qlog"
+	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/quic-go/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/require"
 )
@@ -405,6 +408,26 @@ func TestRenoSenderSpuriousLossWithECN(t *testing.T) {
 			require.False(t, sender.sender.inSlowStart())
 		})
 	}
+}
+
+func TestRenoSenderQlogStateTriggers(t *testing.T) {
+	var rec events.Recorder
+	sender := newRenoSender(&utils.RTTStats{}, maxDatagramSize, defaultWindowTCP, &rec)
+	now := monotime.Now()
+	sender.OnPacketSent(now, 1, maxDatagramSize, true)
+	sender.OnECNCongestionEvent(1)
+	sender.OnPacketSent(now, 2, maxDatagramSize, true)
+	sender.OnPacketAcked(2, maxDatagramSize) // ends recovery
+	sender.OnPacketSent(now, 3, maxDatagramSize, true)
+	sender.OnCongestionEvent(3)
+	sender.OnSpuriousLoss(3)
+	require.Equal(t, []qlogwriter.Event{
+		qlog.CongestionStateUpdated{State: qlog.CongestionStateSlowStart},
+		qlog.CongestionStateUpdated{State: qlog.CongestionStateRecovery, Trigger: "ecn_ce"},
+		qlog.CongestionStateUpdated{State: qlog.CongestionStateApplicationLimited},
+		qlog.CongestionStateUpdated{State: qlog.CongestionStateRecovery, Trigger: "packet_loss"},
+		qlog.CongestionStateUpdated{State: qlog.CongestionStateCongestionAvoidance, Trigger: "spurious_loss"},
+	}, rec.Events())
 }
 
 func TestRenoSender1ConnectionCongestionAvoidanceAtEndOfRecovery(t *testing.T) {

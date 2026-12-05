@@ -906,6 +906,8 @@ func TestCongestionStateUpdated(t *testing.T) {
 
 	require.Equal(t, "quic:congestion_state_updated", name)
 	require.JSONEq(t, `{"new": "congestion_avoidance"}`, ev)
+	_, ev = testEventEncoding(t, &CongestionStateUpdated{State: CongestionStateRecovery, Trigger: "ecn_ce"})
+	require.JSONEq(t, `{"new": "recovery", "trigger": "ecn_ce"}`, ev)
 }
 
 func TestPTOCountUpdated(t *testing.T) {

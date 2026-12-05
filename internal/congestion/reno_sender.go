@@ -163,7 +163,7 @@ func (c *renoSender) MaybeExitSlowStart() {
 		c.hybridSlowStart.ShouldExitSlowStart(c.rttStats.LatestRTT(), c.rttStats.MinRTT(), c.congestionWindow/c.maxDatagramSize) {
 		// exit slow start
 		c.slowStartThreshold = c.congestionWindow
-		c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance)
+		c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "")
 	}
 }
 
@@ -179,6 +179,14 @@ func (c *renoSender) OnPacketAcked(ackedPacketNumber protocol.PacketNumber, prio
 }
 
 func (c *renoSender) OnCongestionEvent(packetNumber protocol.PacketNumber) {
+	c.onCongestionEvent(packetNumber, "packet_loss")
+}
+
+func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber) {
+	c.onCongestionEvent(largestAcked, "ecn_ce")
+}
+
+func (c *renoSender) onCongestionEvent(packetNumber protocol.PacketNumber, trigger string) {
 	// TCP NewReno (RFC6582) says that once a loss occurs, any losses in packets
 	// already sent should be treated as a single loss event, since it's expected.
 	if packetNumber <= c.largestSentAtLastCutback {
@@ -196,7 +204,7 @@ func (c *renoSender) OnCongestionEvent(packetNumber protocol.PacketNumber) {
 		numCongestionEvents:      1,
 	}
 
-	c.maybeQlogStateChange(qlog.CongestionStateRecovery)
+	c.maybeQlogStateChange(qlog.CongestionStateRecovery, trigger)
 
 	c.congestionWindow = protocol.ByteCount(float64(c.congestionWindow) * renoBeta)
 	if minCwnd := c.minCongestionWindow(); c.congestionWindow < minCwnd {
@@ -207,10 +215,6 @@ func (c *renoSender) OnCongestionEvent(packetNumber protocol.PacketNumber) {
 	// reset packet count from congestion avoidance mode. We start
 	// counting again when we're out of recovery.
 	c.numAckedPackets = 0
-}
-
-func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber) {
-	c.OnCongestionEvent(largestAcked)
 }
 
 func (c *renoSender) OnSpuriousLoss(packetNumber protocol.PacketNumber) {
@@ -238,11 +242,11 @@ func (c *renoSender) OnSpuriousLoss(packetNumber protocol.PacketNumber) {
 	c.largestSentAtLastCutback = state.largestSentAtLastCutback
 	switch {
 	case c.inRecovery():
-		c.maybeQlogStateChange(qlog.CongestionStateRecovery)
+		c.maybeQlogStateChange(qlog.CongestionStateRecovery, "spurious_loss")
 	case c.inSlowStart():
-		c.maybeQlogStateChange(qlog.CongestionStateSlowStart)
+		c.maybeQlogStateChange(qlog.CongestionStateSlowStart, "spurious_loss")
 	default:
-		c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance)
+		c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "spurious_loss")
 	}
 }
 
@@ -252,7 +256,7 @@ func (c *renoSender) maybeIncreaseCwnd(priorInFlight protocol.ByteCount) {
 	// Do not increase the congestion window unless the sender is close to using
 	// the current window.
 	if !c.isCwndLimited(priorInFlight) {
-		c.maybeQlogStateChange(qlog.CongestionStateApplicationLimited)
+		c.maybeQlogStateChange(qlog.CongestionStateApplicationLimited, "")
 		return
 	}
 	if c.congestionWindow >= c.maxCongestionWindow() {
@@ -261,11 +265,11 @@ func (c *renoSender) maybeIncreaseCwnd(priorInFlight protocol.ByteCount) {
 	if c.inSlowStart() {
 		// TCP slow start, exponential growth, increase by one for each ACK.
 		c.congestionWindow += c.maxDatagramSize
-		c.maybeQlogStateChange(qlog.CongestionStateSlowStart)
+		c.maybeQlogStateChange(qlog.CongestionStateSlowStart, "")
 		return
 	}
 	// Congestion avoidance
-	c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance)
+	c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "")
 	c.numAckedPackets++
 	if c.numAckedPackets >= uint64(c.congestionWindow/c.maxDatagramSize) {
 		c.congestionWindow += c.maxDatagramSize
@@ -301,11 +305,11 @@ func (c *renoSender) pacingRate() bandwidth {
 	return c.bandwidthEstimate() * 5 / 4
 }
 
-func (c *renoSender) maybeQlogStateChange(new qlog.CongestionState) {
+func (c *renoSender) maybeQlogStateChange(new qlog.CongestionState, trigger string) {
 	if c.qlogger == nil || new == c.lastState {
 		return
 	}
-	c.qlogger.RecordEvent(qlog.CongestionStateUpdated{State: new})
+	c.qlogger.RecordEvent(qlog.CongestionStateUpdated{State: new, Trigger: trigger})
 	c.lastState = new
 }
 

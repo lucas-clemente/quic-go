@@ -243,7 +243,11 @@ func TestStreamWriteRetry(t *testing.T) {
 			deadlineExpired = false
 			_, err = str.Write(slices.Concat(data[n:], []byte("baz")))
 			require.NoError(t, err)
-			require.Equal(t, append(getDataFrame(data), getDataFrame([]byte("baz"))...), buf.Bytes())
+			expected := append(getDataFrame(data), getDataFrame([]byte("baz"))...)
+			if cut == 0 { // nothing was written, so the retry is sent in a single DATA frame
+				expected = getDataFrame([]byte("foobarbaz"))
+			}
+			require.Equal(t, expected, buf.Bytes())
 		})
 	}
 }
@@ -280,6 +284,20 @@ func TestStreamCloseAfterPartialWrite(t *testing.T) {
 	// a FIN would truncate the DATA frame
 	qstr.EXPECT().CancelWrite(quic.StreamErrorCode(ErrCodeRequestCanceled))
 	require.Error(t, str.Close())
+}
+
+func TestStreamCloseAfterFailedWrite(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	qstr := NewMockDatagramStream(mockCtrl)
+	qstr.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
+	qstr.EXPECT().Write(gomock.Any()).Return(0, os.ErrDeadlineExceeded)
+	str := newStream(qstr, nil, nil, nil)
+	_, err := str.Write([]byte("foobar"))
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+
+	// nothing of the DATA frame was written
+	qstr.EXPECT().Close()
+	require.NoError(t, str.Close())
 }
 
 func TestStreamQlogWriteAfterConnectionClose(t *testing.T) {

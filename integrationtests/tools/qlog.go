@@ -15,7 +15,7 @@ import (
 )
 
 func QlogTracer(logger io.Writer) qlogwriter.Trace {
-	filename := fmt.Sprintf("log_%s_transport.qlog", time.Now().Format("2006-01-02T15:04:05"))
+	filename := fmt.Sprintf("log_%s_transport.sqlog", time.Now().Format("2006-01-02T15:04:05"))
 	fmt.Fprintf(logger, "Creating %s.\n", filename)
 	f, err := os.Create(filename)
 	if err != nil {
@@ -34,7 +34,7 @@ func NewQlogConnectionTracer(logger io.Writer) func(ctx context.Context, isClien
 		if isClient {
 			pers = "client"
 		}
-		filename := fmt.Sprintf("log_%s_%s.qlog", connID, pers)
+		filename := fmt.Sprintf("log_%s_%s.sqlog", connID, pers)
 		fmt.Fprintf(logger, "Creating %s.\n", filename)
 		f, err := os.Create(filename)
 		if err != nil {

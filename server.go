@@ -461,7 +461,7 @@ func (s *baseServer) handlePacketImpl(p receivedPacket) bool /* is the buffer st
 				s.qlogger.RecordEvent(qlog.PacketDropped{
 					Header:  qlog.PacketHeader{PacketNumber: protocol.InvalidPacketNumber, Version: v},
 					Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
-					Trigger: qlog.PacketDropUnexpectedVersion,
+					Trigger: qlog.PacketDropUnsupportedVersion,
 				})
 			}
 			return false
@@ -473,7 +473,7 @@ func (s *baseServer) handlePacketImpl(p receivedPacket) bool /* is the buffer st
 				s.qlogger.RecordEvent(qlog.PacketDropped{
 					Header:  qlog.PacketHeader{PacketNumber: protocol.InvalidPacketNumber, Version: v},
 					Raw:     qlog.RawInfo{Length: int(p.Size()), PayloadLength: qlog.OmitLength},
-					Trigger: qlog.PacketDropUnexpectedPacket,
+					Trigger: qlog.PacketDropUnsupportedVersion,
 				})
 			}
 			return false

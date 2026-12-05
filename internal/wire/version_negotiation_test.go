@@ -51,13 +51,12 @@ func TestParseVersionNegotiationPacketEmptyVersions(t *testing.T) {
 	connID := protocol.ArbitraryLenConnectionID{1, 2, 3, 4, 5, 6, 7, 8}
 	versions := []protocol.Version{0x22334455}
 	data := ComposeVersionNegotiation(connID, connID, versions)
-	// remove 8 bytes (two versions), since ComposeVersionNegotiation also added a reserved version number
-	data = data[:len(data)-8]
+	data = data[:len(data)-4]
 	_, _, _, err := ParseVersionNegotiationPacket(data)
 	require.EqualError(t, err, "Version Negotiation packet has empty version list")
 }
 
-func TestComposeVersionNegotiationWithReservedVersion(t *testing.T) {
+func TestComposeVersionNegotiation(t *testing.T) {
 	srcConnID := protocol.ArbitraryLenConnectionID{0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0x13, 0x37}
 	destConnID := protocol.ArbitraryLenConnectionID{1, 2, 3, 4, 5, 6, 7, 8}
 	versions := []protocol.Version{1001, 1003}
@@ -71,23 +70,7 @@ func TestComposeVersionNegotiationWithReservedVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, destConnID, dest)
 	require.Equal(t, srcConnID, src)
-	// the supported versions should include one reserved version number
-	require.Len(t, supportedVersions, len(versions)+1)
-	for _, v := range versions {
-		require.Contains(t, supportedVersions, v)
-	}
-	var reservedVersion protocol.Version
-versionLoop:
-	for _, ver := range supportedVersions {
-		for _, v := range versions {
-			if v == ver {
-				continue versionLoop
-			}
-		}
-		reservedVersion = ver
-	}
-	require.NotZero(t, reservedVersion)
-	require.True(t, reservedVersion&0x0f0f0f0f == 0x0a0a0a0a) // check that it's a greased version number
+	require.Equal(t, versions, supportedVersions)
 }
 
 func BenchmarkComposeVersionNegotiationPacket(b *testing.B) {

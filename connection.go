@@ -2355,10 +2355,20 @@ func (c *Conn) handleCloseError(closeErr *closeError) {
 	case isVersionNegotiation, isSwitchVersion:
 		trigger = qlog.ConnectionCloseTriggerVersionMismatch
 	case isApplicationError:
+		trigger = qlog.ConnectionCloseTriggerApplication
 		isRemoteClose = applicationErr.Remote
 		reason = applicationErr.ErrorMessage
 		applicationErrorCode = &applicationErr.ErrorCode
 	case isTransportError:
+		//nolint:exhaustive // all other error codes are errors
+		switch transportErr.ErrorCode {
+		case qerr.NoError:
+			trigger = qlog.ConnectionCloseTriggerUnspecified
+		case qerr.ApplicationErrorErrorCode: // replaces an application close during the handshake
+			trigger = qlog.ConnectionCloseTriggerApplication
+		default:
+			trigger = qlog.ConnectionCloseTriggerError
+		}
 		isRemoteClose = transportErr.Remote
 		reason = transportErr.ErrorMessage
 		transportErrorCode = &transportErr.ErrorCode
@@ -2370,6 +2380,7 @@ func (c *Conn) handleCloseError(closeErr *closeError) {
 			ErrorMessage: e.Error(),
 		}
 		e = te
+		trigger = qlog.ConnectionCloseTriggerError
 		reason = te.ErrorMessage
 		code := te.ErrorCode
 		transportErrorCode = &code

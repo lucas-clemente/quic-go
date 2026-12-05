@@ -441,9 +441,11 @@ func (e PacketDropped) Name() string { return "quic:packet_dropped" }
 func (e PacketDropped) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	h := encoderHelper{enc: enc}
 	h.WriteToken(jsontext.BeginObject)
-	h.WriteToken(jsontext.String("header"))
-	if err := e.Header.encode(enc); err != nil {
-		return err
+	if e.Header.PacketType != "" {
+		h.WriteToken(jsontext.String("header"))
+		if err := e.Header.encode(enc); err != nil {
+			return err
+		}
 	}
 	h.WriteToken(jsontext.String("raw"))
 	if err := e.Raw.encode(enc); err != nil {

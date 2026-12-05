@@ -724,6 +724,16 @@ func TestPacketDropped(t *testing.T) {
 		"raw": {"length": 1337},
 		"trigger": "duplicate"
 	}`, ev)
+
+	_, ev = testEventEncoding(t, &PacketDropped{
+		Raw:     RawInfo{Length: 1337, PayloadLength: OmitLength},
+		Trigger: PacketDropDOSPrevention,
+	})
+	require.JSONEq(t, `{
+		"raw": {"length": 1337},
+		"trigger": "rejected",
+		"details": {"reason": "dos_prevention"}
+	}`, ev)
 }
 
 func TestUDPDatagramDropped(t *testing.T) {

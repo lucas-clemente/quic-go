@@ -20,7 +20,6 @@ func checkHeader(t *testing.T, hdr *PacketHeader, expected string) {
 }
 
 func TestHeaderUnknownPacketType(t *testing.T) {
-	checkHeader(t, &PacketHeader{}, `{"packet_type":"unknown"}`)
 	checkHeader(t, &PacketHeader{PacketType: PacketTypeUnknown}, `{"packet_type":"unknown"}`)
 }
 

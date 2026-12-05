@@ -54,7 +54,8 @@ type longHeaderPacket struct {
 	frames       []ackhandler.Frame
 	streamFrames []ackhandler.StreamFrame // only used for 0-RTT packets
 
-	length protocol.ByteCount
+	length     protocol.ByteCount
+	payloadLen protocol.ByteCount // excluding the packet number and the AEAD tag
 }
 
 type shortHeaderPacket struct {
@@ -959,6 +960,7 @@ func (p *packetPacker) appendLongHeaderPacket(buffer *udp.PacketBuffer, header *
 	if err != nil {
 		return nil, err
 	}
+	payloadLen := protocol.ByteCount(len(raw)) - payloadOffset
 	raw = p.encryptPacket(raw, sealer, header.PacketNumber, payloadOffset, pnLen)
 	buffer.Data = buffer.Data[:len(buffer.Data)+len(raw)]
 
@@ -968,6 +970,7 @@ func (p *packetPacker) appendLongHeaderPacket(buffer *udp.PacketBuffer, header *
 		frames:       pl.frames,
 		streamFrames: pl.streamFrames,
 		length:       protocol.ByteCount(len(raw)),
+		payloadLen:   payloadLen,
 	}, nil
 }
 

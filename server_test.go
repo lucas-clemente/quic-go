@@ -162,7 +162,7 @@ func checkConnectionClose(
 					DestConnectionID: expectedDestConnID,
 					Version:          protocol.Version1,
 				},
-				Raw: qlog.RawInfo{Length: n, PayloadLength: int(parsedHdr.Length)},
+				Raw: qlog.RawInfo{Length: n, PayloadLength: int(parsedHdr.Length) - 4 - 16}, // packet number and AEAD tag
 				Frames: []qlog.Frame{
 					{Frame: &qlog.ConnectionCloseFrame{ErrorCode: uint64(expectedErrorCode)}},
 				},

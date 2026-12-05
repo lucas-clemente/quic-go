@@ -1457,7 +1457,7 @@ func (c *Conn) handleLongHeaderPacket(
 					PacketNumber:     pn,
 					Version:          packet.hdr.Version,
 				},
-				Raw:                     qlog.RawInfo{Length: int(p.Size()), PayloadLength: int(packet.hdr.Length)},
+				Raw:                     qlog.RawInfo{Length: int(p.Size()), PayloadLength: len(packet.data)},
 				DatagramPayloadChecksum: datagramPayloadChecksum,
 				Trigger:                 qlog.PacketDropDuplicate,
 			})
@@ -1817,7 +1817,7 @@ func (c *Conn) handleUnpackedLongHeaderPacket(
 				},
 				Raw: qlog.RawInfo{
 					Length:        int(packetSize),
-					PayloadLength: int(packet.hdr.Length),
+					PayloadLength: len(packet.data),
 				},
 				DatagramPayloadChecksum: datagramPayloadChecksum,
 				Frames:                  frames,

@@ -940,6 +940,7 @@ func TestPackLongHeaderPadToAtLeast4Bytes(t *testing.T) {
 	require.NotNil(t, packet)
 	require.Len(t, packet.longHdrPackets, 1)
 	require.Nil(t, packet.shortHdrPacket)
+	require.Equal(t, protocol.ByteCount(3), packet.longHdrPackets[0].payloadLen) // 2 PADDING frames and a PING frame
 
 	hdr, _, _, err := wire.ParsePacket(packet.buffer.Data)
 	require.NoError(t, err)

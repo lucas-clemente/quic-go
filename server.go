@@ -1080,7 +1080,7 @@ func (s *baseServer) sendError(remoteAddr net.Addr, hdr *wire.Header, sealer han
 			},
 			Raw: qlog.RawInfo{
 				Length:        len(b.Data),
-				PayloadLength: int(replyHdr.Length),
+				PayloadLength: int(ccf.Length(hdr.Version)),
 			},
 			Frames: []qlog.Frame{{Frame: ccf}},
 		})

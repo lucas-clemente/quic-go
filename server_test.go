@@ -287,7 +287,7 @@ func TestServerPacketDropping(t *testing.T) {
 			p,
 			0x42,
 			"",
-			qlog.PacketDropUnexpectedPacket,
+			qlog.PacketDropUnsupportedVersion,
 		)
 	})
 
@@ -455,7 +455,7 @@ func testServerVersionNegotiation(t *testing.T, enabled bool) {
 					qlog.PacketDropped{
 						Header:  qlog.PacketHeader{PacketNumber: protocol.InvalidPacketNumber, Version: 0x42},
 						Raw:     qlog.RawInfo{Length: int(packet.Size()), PayloadLength: qlog.OmitLength},
-						Trigger: qlog.PacketDropUnexpectedVersion,
+						Trigger: qlog.PacketDropUnsupportedVersion,
 					},
 				},
 				eventRecorder.Events(qlog.PacketDropped{}),

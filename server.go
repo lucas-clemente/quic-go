@@ -1122,14 +1122,15 @@ func (s *baseServer) maybeSendVersionNegotiationPacket(p receivedPacket) {
 
 	s.logger.Debugf("Client offered version %s, sending Version Negotiation", v)
 
-	data := wire.ComposeVersionNegotiation(dest, src, s.config.Versions)
+	versions := protocol.GetGreasedVersions(s.config.Versions)
+	data := wire.ComposeVersionNegotiation(dest, src, versions)
 	if s.qlogger != nil {
 		s.qlogger.RecordEvent(qlog.VersionNegotiationSent{
 			Header: qlog.PacketHeaderVersionNegotiation{
 				SrcConnectionID:  src,
 				DestConnectionID: dest,
 			},
-			SupportedVersions: s.config.Versions,
+			SupportedVersions: versions,
 		})
 	}
 	if _, err := s.conn.WritePacket(data, p.remoteAddr, p.info.OOB(), 0, protocol.ECNUnsupported); err != nil {

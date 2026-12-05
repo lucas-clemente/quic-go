@@ -838,7 +838,8 @@ func (h *sentPacketHandler) lossDetectionTime(now monotime.Time) alarmTimer {
 		}
 	}
 	ptoTime, encLevel := h.getPTOTimeAndSpace(now)
-	if !ptoTime.IsZero() && (pathProbeLossTime.IsZero() || ptoTime.Before(pathProbeLossTime)) {
+	// The PTO timer is not armed while a loss time is set (RFC 9002, Appendix A.8).
+	if lossTime.IsZero() && !ptoTime.IsZero() && (pathProbeLossTime.IsZero() || ptoTime.Before(pathProbeLossTime)) {
 		return alarmTimer{
 			Time:            ptoTime,
 			TimerType:       qlog.TimerTypePTO,

@@ -20,6 +20,22 @@ type LinkSettings struct {
 	// Packets wait in a CoDel queue (RFC 8289) that marks ECN-capable packets and drops others.
 	// Zero means infinite bandwidth and no queuing.
 	Bandwidth int
+	// DualPI2 replaces the CoDel queue with a DualPI2 queue (RFC 9332).
+	DualPI2 bool
+}
+
+// aqm is the queue in front of a bandwidth-limited link.
+type aqm interface {
+	Enqueue(Packet)
+	Dequeue() (Packet, error)
+	Close()
+}
+
+func newAQM(s LinkSettings) aqm {
+	if s.DualPI2 {
+		return newDualPI2(s.MTU, s.Bandwidth)
+	}
+	return newCodelQueue(s.MTU)
 }
 
 // SimulatedLink simulates a bidirectional network link with variable latency and MTU constraints
@@ -31,8 +47,8 @@ type SimulatedLink struct {
 	downstreamQueue *queue
 	upstreamQueue   *queue
 	// nil if the bandwidth is infinite
-	downstreamCodel *codelQueue
-	upstreamCodel   *codelQueue
+	downstreamAQM aqm
+	upstreamAQM   aqm
 
 	// Configuration for link characteristics
 	UplinkSettings   LinkSettings
@@ -72,12 +88,12 @@ func (l *SimulatedLink) Start() {
 	l.downstreamQueue = newQueue()
 	l.upstreamQueue = newQueue()
 	if l.DownlinkSettings.Bandwidth > 0 {
-		l.downstreamCodel = newCodelQueue(l.DownlinkSettings.MTU)
-		l.wg.Go(func() { transmit(l.downstreamCodel, l.DownlinkSettings.Bandwidth, l.enqueueDownstream) })
+		l.downstreamAQM = newAQM(l.DownlinkSettings)
+		l.wg.Go(func() { transmit(l.downstreamAQM, l.DownlinkSettings.Bandwidth, l.enqueueDownstream) })
 	}
 	if l.UplinkSettings.Bandwidth > 0 {
-		l.upstreamCodel = newCodelQueue(l.UplinkSettings.MTU)
-		l.wg.Go(func() { transmit(l.upstreamCodel, l.UplinkSettings.Bandwidth, l.enqueueUpstream) })
+		l.upstreamAQM = newAQM(l.UplinkSettings)
+		l.wg.Go(func() { transmit(l.upstreamAQM, l.UplinkSettings.Bandwidth, l.enqueueUpstream) })
 	}
 
 	l.wg.Go(func() { l.backgroundDownlink() })
@@ -85,7 +101,7 @@ func (l *SimulatedLink) Start() {
 }
 
 // transmit sends the packets from q one at a time, at the given bandwidth.
-func transmit(q *codelQueue, bandwidth int, send func(Packet)) {
+func transmit(q aqm, bandwidth int, send func(Packet)) {
 	for {
 		p, err := q.Dequeue()
 		if err != nil {
@@ -97,11 +113,11 @@ func transmit(q *codelQueue, bandwidth int, send func(Packet)) {
 }
 
 func (l *SimulatedLink) Close() error {
-	if l.downstreamCodel != nil {
-		l.downstreamCodel.Close()
+	if l.downstreamAQM != nil {
+		l.downstreamAQM.Close()
 	}
-	if l.upstreamCodel != nil {
-		l.upstreamCodel.Close()
+	if l.upstreamAQM != nil {
+		l.upstreamAQM.Close()
 	}
 	l.downstreamQueue.Close()
 	l.upstreamQueue.Close()
@@ -143,8 +159,8 @@ func (l *SimulatedLink) SendPacket(p Packet) error {
 		return nil
 	}
 
-	if l.upstreamCodel != nil {
-		l.upstreamCodel.Enqueue(p)
+	if l.upstreamAQM != nil {
+		l.upstreamAQM.Enqueue(p)
 		return nil
 	}
 	l.enqueueUpstream(p)
@@ -165,8 +181,8 @@ func (l *SimulatedLink) RecvPacket(p Packet) {
 		return
 	}
 
-	if l.downstreamCodel != nil {
-		l.downstreamCodel.Enqueue(p)
+	if l.downstreamAQM != nil {
+		l.downstreamAQM.Enqueue(p)
 		return
 	}
 	l.enqueueDownstream(p)

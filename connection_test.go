@@ -335,6 +335,7 @@ func testConnectionClose(t *testing.T, useApplicationClose bool, expectedErr err
 			want = qlog.ConnectionClosed{
 				Initiator:        qlog.InitiatorLocal,
 				ApplicationError: &code,
+				Trigger:          qlog.ConnectionCloseTriggerApplication,
 				Reason:           expectedErr.(*qerr.ApplicationError).ErrorMessage,
 			}
 		} else {
@@ -342,6 +343,7 @@ func testConnectionClose(t *testing.T, useApplicationClose bool, expectedErr err
 			want = qlog.ConnectionClosed{
 				Initiator:       qlog.InitiatorLocal,
 				ConnectionError: &code,
+				Trigger:         qlog.ConnectionCloseTriggerError,
 				Reason:          expectedErr.(*qerr.TransportError).ErrorMessage,
 			}
 		}
@@ -1025,6 +1027,18 @@ func TestConnectionMaxUnprocessedPackets(t *testing.T) {
 }
 
 func TestConnectionRemoteClose(t *testing.T) {
+	t.Run("error", func(t *testing.T) {
+		testConnectionRemoteClose(t, qerr.StreamLimitError, qlog.ConnectionCloseTriggerError)
+	})
+	t.Run("no error", func(t *testing.T) {
+		testConnectionRemoteClose(t, qerr.NoError, qlog.ConnectionCloseTriggerUnspecified)
+	})
+	t.Run("application error", func(t *testing.T) {
+		testConnectionRemoteClose(t, qerr.ApplicationErrorErrorCode, qlog.ConnectionCloseTriggerApplication)
+	})
+}
+
+func testConnectionRemoteClose(t *testing.T, code qerr.TransportErrorCode, trigger qlog.ConnectionCloseTrigger) {
 	synctest.Test(t, func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		var eventRecorder events.Recorder
@@ -1039,7 +1053,7 @@ func TestConnectionRemoteClose(t *testing.T) {
 		)
 		tc.conn.rttStats.SetMaxAckDelay(25 * time.Millisecond)
 		ccf, err := (&wire.ConnectionCloseFrame{
-			ErrorCode:    uint64(qerr.StreamLimitError),
+			ErrorCode:    uint64(code),
 			ReasonPhrase: "foobar",
 		}).Append(nil, protocol.Version1)
 		require.NoError(t, err)
@@ -1055,7 +1069,7 @@ func TestConnectionRemoteClose(t *testing.T) {
 
 		synctest.Wait()
 
-		expectedErr := &qerr.TransportError{ErrorCode: qerr.StreamLimitError, ErrorMessage: "foobar", Remote: true}
+		expectedErr := &qerr.TransportError{ErrorCode: code, ErrorMessage: "foobar", Remote: true}
 		select {
 		case err := <-errChan:
 			require.ErrorIs(t, err, expectedErr)
@@ -1063,12 +1077,12 @@ func TestConnectionRemoteClose(t *testing.T) {
 			t.Fatal("timeout")
 		}
 
-		code := expectedErr.ErrorCode
 		require.Equal(t,
 			[]qlogwriter.Event{
 				qlog.ConnectionClosed{
 					Initiator:       qlog.InitiatorRemote,
 					ConnectionError: &code,
+					Trigger:         trigger,
 					Reason:          expectedErr.ErrorMessage,
 				},
 			},
@@ -3433,6 +3447,7 @@ func TestConnectionEarlyClose(t *testing.T) {
 					qlog.ConnectionClosed{
 						Initiator:       qlog.InitiatorLocal,
 						ConnectionError: &code,
+						Trigger:         qlog.ConnectionCloseTriggerError,
 						Reason:          "early error",
 					},
 				},

@@ -338,10 +338,14 @@ const (
 	ConnectionCloseTriggerIdleTimeout ConnectionCloseTrigger = "idle_timeout"
 	// Application indicates the connection was closed by the application
 	ConnectionCloseTriggerApplication ConnectionCloseTrigger = "application"
+	// Error indicates the connection was closed due to a transport error
+	ConnectionCloseTriggerError ConnectionCloseTrigger = "error"
 	// VersionMismatch indicates the connection was closed due to a QUIC version mismatch
 	ConnectionCloseTriggerVersionMismatch ConnectionCloseTrigger = "version_mismatch"
 	// StatelessReset indicates the connection was closed due to receiving a stateless reset from the peer
 	ConnectionCloseTriggerStatelessReset ConnectionCloseTrigger = "stateless_reset"
+	// Unspecified indicates it is unclear what triggered the connection close
+	ConnectionCloseTriggerUnspecified ConnectionCloseTrigger = "unspecified"
 )
 
 // DatagramPayloadChecksum is the CRC32c checksum of a UDP datagram payload.

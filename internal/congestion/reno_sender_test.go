@@ -22,19 +22,19 @@ const (
 )
 
 type testRenoSender struct {
-	sender            *renoSender
-	now               monotime.Time
-	rttStats          *utils.RTTStats
-	bytesInFlight     protocol.ByteCount
-	packetNumber      protocol.PacketNumber
-	ackedPacketNumber protocol.PacketNumber
+	sender        *renoSender
+	now           monotime.Time
+	rttStats      *utils.RTTStats
+	bytesInFlight protocol.ByteCount
+	nextPN        protocol.PacketNumber
+	largestAcked  protocol.PacketNumber
 }
 
 func newTestRenoSender() *testRenoSender {
 	rttStats := utils.RTTStats{}
 	return &testRenoSender{
-		rttStats:     &rttStats,
-		packetNumber: 1,
+		rttStats: &rttStats,
+		nextPN:   1,
 		sender: newRenoSender(
 			&rttStats,
 			protocol.InitialPacketSize,
@@ -47,8 +47,8 @@ func newTestRenoSender() *testRenoSender {
 func (s *testRenoSender) SendAvailableSendWindow() int {
 	var packetsSent int
 	for s.sender.CanSend(s.bytesInFlight) {
-		s.sender.OnPacketSent(s.now, s.packetNumber, maxDatagramSize, true)
-		s.packetNumber++
+		s.sender.OnPacketSent(s.now, s.nextPN, maxDatagramSize, true)
+		s.nextPN++
 		packetsSent++
 		s.bytesInFlight += maxDatagramSize
 	}
@@ -59,8 +59,8 @@ func (s *testRenoSender) AckNPackets(n int) {
 	s.rttStats.UpdateRTT(60*time.Millisecond, 0)
 	s.sender.MaybeExitSlowStart()
 	for range n {
-		s.ackedPacketNumber++
-		s.sender.OnPacketAcked(s.ackedPacketNumber, maxDatagramSize, s.bytesInFlight)
+		s.largestAcked++
+		s.sender.OnPacketAcked(s.largestAcked, maxDatagramSize, s.bytesInFlight)
 	}
 	s.bytesInFlight -= protocol.ByteCount(n) * maxDatagramSize
 	s.now = s.now.Add(time.Millisecond)
@@ -68,14 +68,14 @@ func (s *testRenoSender) AckNPackets(n int) {
 
 func (s *testRenoSender) LoseNPackets(n int) {
 	for range n {
-		s.ackedPacketNumber++
-		s.sender.OnCongestionEvent(s.ackedPacketNumber)
+		s.largestAcked++
+		s.sender.OnCongestionEvent(s.largestAcked)
 	}
 	s.bytesInFlight -= protocol.ByteCount(n) * maxDatagramSize
 }
 
-func (s *testRenoSender) LosePacket(number protocol.PacketNumber) {
-	s.sender.OnCongestionEvent(number)
+func (s *testRenoSender) LosePacket(pn protocol.PacketNumber) {
+	s.sender.OnCongestionEvent(pn)
 	s.bytesInFlight -= maxDatagramSize
 }
 
@@ -332,16 +332,16 @@ func TestRenoSenderMultipleLossesInOneWindow(t *testing.T) {
 
 	sender.SendAvailableSendWindow()
 	initialWindow := sender.sender.GetCongestionWindow()
-	sender.LosePacket(sender.ackedPacketNumber + 1)
+	sender.LosePacket(sender.largestAcked + 1)
 	postLossWindow := sender.sender.GetCongestionWindow()
 	require.Greater(t, initialWindow, postLossWindow)
-	sender.LosePacket(sender.ackedPacketNumber + 3)
+	sender.LosePacket(sender.largestAcked + 3)
 	require.Equal(t, postLossWindow, sender.sender.GetCongestionWindow())
-	sender.LosePacket(sender.packetNumber - 1)
+	sender.LosePacket(sender.nextPN - 1)
 	require.Equal(t, postLossWindow, sender.sender.GetCongestionWindow())
 
 	// Lose a later packet and ensure the window decreases.
-	sender.LosePacket(sender.packetNumber)
+	sender.LosePacket(sender.nextPN)
 	require.Greater(t, postLossWindow, sender.sender.GetCongestionWindow())
 }
 

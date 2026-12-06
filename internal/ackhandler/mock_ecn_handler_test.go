@@ -42,10 +42,10 @@ func (m *MockECNHandler) EXPECT() *MockECNHandlerMockRecorder {
 }
 
 // HandleNewlyAcked mocks base method.
-func (m *MockECNHandler) HandleNewlyAcked(packets []packetWithPacketNumber, ect0, ect1, ecnce int64) bool {
+func (m *MockECNHandler) HandleNewlyAcked(packets []packetWithPacketNumber, ect0, ect1, ecnce int64) int64 {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "HandleNewlyAcked", packets, ect0, ect1, ecnce)
-	ret0, _ := ret[0].(bool)
+	ret0, _ := ret[0].(int64)
 	return ret0
 }
 
@@ -62,19 +62,19 @@ type MockECNHandlerHandleNewlyAckedCall struct {
 }
 
 // Return rewrite *gomock.Call.Return
-func (c *MockECNHandlerHandleNewlyAckedCall) Return(congested bool) *MockECNHandlerHandleNewlyAckedCall {
-	c.Call = c.Call.Return(congested)
+func (c *MockECNHandlerHandleNewlyAckedCall) Return(newECNCE int64) *MockECNHandlerHandleNewlyAckedCall {
+	c.Call = c.Call.Return(newECNCE)
 	return c
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockECNHandlerHandleNewlyAckedCall) Do(f func([]packetWithPacketNumber, int64, int64, int64) bool) *MockECNHandlerHandleNewlyAckedCall {
+func (c *MockECNHandlerHandleNewlyAckedCall) Do(f func([]packetWithPacketNumber, int64, int64, int64) int64) *MockECNHandlerHandleNewlyAckedCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockECNHandlerHandleNewlyAckedCall) DoAndReturn(f func([]packetWithPacketNumber, int64, int64, int64) bool) *MockECNHandlerHandleNewlyAckedCall {
+func (c *MockECNHandlerHandleNewlyAckedCall) DoAndReturn(f func([]packetWithPacketNumber, int64, int64, int64) int64) *MockECNHandlerHandleNewlyAckedCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

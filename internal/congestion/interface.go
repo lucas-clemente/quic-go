@@ -13,10 +13,10 @@ type SendAlgorithm interface {
 	CanSend(bytesInFlight protocol.ByteCount) bool
 	GetCongestionWindow() protocol.ByteCount
 	MaybeExitSlowStart()
-	OnPacketAcked(number protocol.PacketNumber, ackedBytes, priorInFlight protocol.ByteCount)
+	OnPacketAcked(number protocol.PacketNumber, ackedBytes, priorInFlight protocol.ByteCount, eventTime monotime.Time)
 	OnCongestionEvent(number protocol.PacketNumber)
-	// OnECNCongestionEvent is called when an ACK frame increases the CE count.
-	OnECNCongestionEvent(largestAcked protocol.PacketNumber)
+	// OnECNCongestionEvent is called when an ACK frame increases the CE count by newECNCE.
+	OnECNCongestionEvent(largestAcked protocol.PacketNumber, newECNCE int64, eventTime monotime.Time)
 	OnSpuriousLoss(number protocol.PacketNumber)
 	SetMaxDatagramSize(protocol.ByteCount)
 }

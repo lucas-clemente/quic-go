@@ -764,6 +764,7 @@ func TestRecoveryParametersSet(t *testing.T) {
 		TimerGranularity:        time.Millisecond,
 		InitialCongestionWindow: 38400,
 		InitialRTT:              150 * time.Millisecond,
+		CongestionController:    "newreno",
 	}
 	name, ev := testEventEncoding(t, &parameters)
 	require.Equal(t, "quic:recovery_parameters_set", name)
@@ -772,13 +773,15 @@ func TestRecoveryParametersSet(t *testing.T) {
 		"time_threshold": 1.125,
 		"timer_granularity": 1,
 		"initial_congestion_window": 38400,
-		"initial_rtt": 150
+		"initial_rtt": 150,
+		"congestion_controller": "newreno"
 	}`, ev)
 
 	parameters.PacketThresholdDisabled = true
 	parameters.TimeThreshold = 1.25
 	parameters.InitialCongestionWindow = 0
 	parameters.InitialRTT = 0
+	parameters.CongestionController = ""
 	name, ev = testEventEncoding(t, &parameters)
 	require.Equal(t, "quic:recovery_parameters_set", name)
 	require.JSONEq(t, `{

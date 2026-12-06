@@ -824,6 +824,7 @@ func TestSentPacketHandlerAdaptiveTimeThreshold(t *testing.T) {
 		TimerGranularity:        protocol.TimerGranularity,
 		InitialCongestionWindow: 32 * 1200,
 		InitialRTT:              200 * time.Millisecond,
+		CongestionController:    "newreno",
 	}
 	require.Equal(t, []qlogwriter.Event{parameters}, eventRecorder.Events(qlog.RecoveryParametersSet{}))
 

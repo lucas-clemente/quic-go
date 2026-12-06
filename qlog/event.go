@@ -571,6 +571,7 @@ type RecoveryParametersSet struct {
 	TimerGranularity        time.Duration
 	InitialCongestionWindow protocol.ByteCount
 	InitialRTT              time.Duration
+	CongestionController    string
 }
 
 var _ qlogwriter.Event = RecoveryParametersSet{}
@@ -597,6 +598,10 @@ func (e RecoveryParametersSet) Encode(enc *jsontext.Encoder, _ time.Time) error 
 	if e.InitialRTT != 0 {
 		h.WriteToken(jsontext.String("initial_rtt"))
 		h.WriteToken(jsontext.Float(milliseconds(e.InitialRTT)))
+	}
+	if e.CongestionController != "" {
+		h.WriteToken(jsontext.String("congestion_controller"))
+		h.WriteToken(jsontext.String(e.CongestionController))
 	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err

@@ -199,6 +199,7 @@ func (h *sentPacketHandler) qlogRecoveryParametersSet(initial bool) {
 	if initial {
 		ev.InitialCongestionWindow = h.congestion.GetCongestionWindow()
 		ev.InitialRTT = h.rttStats.SmoothedRTT()
+		ev.CongestionController = "newreno"
 	}
 	h.qlogger.RecordEvent(ev)
 }

@@ -48,6 +48,7 @@ func testStreamsMapCreatingStreams(t *testing.T,
 		context.Background(),
 		mockSender,
 		func(wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum) {},
 		newTestStreamFlowController,
 		1,
 		1,
@@ -123,6 +124,9 @@ func testStreamsMapDeletingStreams(t *testing.T,
 		context.Background(),
 		mockSender,
 		func(frame wire.Frame) { frameQueue = append(frameQueue, frame) },
+		func(typ protocol.StreamType, num protocol.StreamNum) {
+			frameQueue = append(frameQueue, &wire.MaxStreamsFrame{Type: typ, MaxStreamNum: num})
+		},
 		newTestStreamFlowController,
 		100,
 		100,
@@ -219,6 +223,9 @@ func testStreamsMapStreamCreditRelease(t *testing.T,
 		context.Background(),
 		NewMockStreamSender(gomock.NewController(t)),
 		func(frame wire.Frame) { frameQueue = append(frameQueue, frame) },
+		func(typ protocol.StreamType, num protocol.StreamNum) {
+			frameQueue = append(frameQueue, &wire.MaxStreamsFrame{Type: typ, MaxStreamNum: num})
+		},
 		newTestStreamFlowController,
 		100,
 		100,
@@ -267,6 +274,7 @@ func testStreamsMapStreamLimits(t *testing.T, perspective protocol.Perspective) 
 		context.Background(),
 		mockSender,
 		func(frame wire.Frame) { frameQueue = append(frameQueue, frame) },
+		func(protocol.StreamType, protocol.StreamNum) {},
 		newTestStreamFlowController,
 		100,
 		100,
@@ -358,6 +366,7 @@ func testStreamsMapHandleReceiveStreamFrames(t *testing.T, pers protocol.Perspec
 		context.Background(),
 		mockSender,
 		func(frame wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum) {},
 		func(id protocol.StreamID) *streamFlowController {
 			streamsCreated = append(streamsCreated, id)
 			return newTestStreamFlowController(id)
@@ -471,6 +480,7 @@ func testStreamsMapHandleSendStreamFrames(t *testing.T, pers protocol.Perspectiv
 		context.Background(),
 		mockSender,
 		func(frame wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum) {},
 		func(id protocol.StreamID) *streamFlowController {
 			streamsCreated = append(streamsCreated, id)
 			return newTestStreamFlowController(id)
@@ -556,6 +566,7 @@ func TestStreamsMapClosing(t *testing.T) {
 		context.Background(),
 		mockSender,
 		func(wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum) {},
 		newTestStreamFlowController,
 		1,
 		1,
@@ -582,6 +593,7 @@ func TestStreamsMap0RTT(t *testing.T) {
 		context.Background(),
 		mockSender,
 		func(wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum) {},
 		func(id protocol.StreamID) *streamFlowController {
 			fc := newTestStreamFlowController(id)
 			fcs = append(fcs, fc)
@@ -625,6 +637,7 @@ func TestStreamsMap0RTTResetStreamAt(t *testing.T) {
 				context.Background(),
 				mockSender,
 				func(wire.Frame) {},
+				func(protocol.StreamType, protocol.StreamNum) {},
 				func(id protocol.StreamID) *streamFlowController {
 					return newTestStreamFlowControllerWithSendWindow(id, 1)
 				},
@@ -654,6 +667,7 @@ func TestStreamsMap0RTTRejection(t *testing.T) {
 		context.Background(),
 		mockSender,
 		func(wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum) {},
 		newTestStreamFlowController,
 		1,
 		1,
@@ -696,6 +710,7 @@ func testStreamsMap0RTTRejectionResetStreamAt(t *testing.T, enabled bool) {
 		context.Background(),
 		mockSender,
 		func(wire.Frame) {},
+		func(protocol.StreamType, protocol.StreamNum) {},
 		func(id protocol.StreamID) *streamFlowController {
 			return newTestStreamFlowControllerWithSendWindow(id, 1)
 		},

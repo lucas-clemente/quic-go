@@ -7,7 +7,6 @@ import (
 
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/internal/wire"
 )
 
 type incomingStream interface {
@@ -37,8 +36,8 @@ type incomingStreamsMap[T incomingStream] struct {
 
 	requireCreditRelease bool
 
-	newStream        func(protocol.StreamID) T
-	queueMaxStreamID func(*wire.MaxStreamsFrame)
+	newStream       func(protocol.StreamID) T
+	queueMaxStreams func(protocol.StreamType, protocol.StreamNum)
 
 	closeErr error
 }
@@ -48,7 +47,7 @@ func newIncomingStreamsMap[T incomingStream](
 	newStream func(protocol.StreamID) T,
 	maxStreams uint64,
 	requireCreditRelease bool,
-	queueControlFrame func(wire.Frame),
+	queueMaxStreams func(protocol.StreamType, protocol.StreamNum),
 	pers protocol.Perspective,
 ) *incomingStreamsMap[T] {
 	var nextStreamToAccept protocol.StreamID
@@ -72,7 +71,7 @@ func newIncomingStreamsMap[T incomingStream](
 		newStream:            newStream,
 		nextStreamToOpen:     nextStreamToAccept,
 		nextStreamToAccept:   nextStreamToAccept,
-		queueMaxStreamID:     func(f *wire.MaxStreamsFrame) { queueControlFrame(f) },
+		queueMaxStreams:      queueMaxStreams,
 	}
 }
 
@@ -217,10 +216,7 @@ func (m *incomingStreamsMap[T]) maybeDeleteStream(id protocol.StreamID, entry in
 		// never send a value larger than the maximum value for a stream number
 		if maxStream <= protocol.MaxStreamID {
 			m.maxStream = maxStream
-			m.queueMaxStreamID(&wire.MaxStreamsFrame{
-				Type:         m.streamType,
-				MaxStreamNum: m.maxStream.StreamNum(),
-			})
+			m.queueMaxStreams(m.streamType, m.maxStream.StreamNum())
 		}
 	}
 }

@@ -72,9 +72,9 @@ func TestFramerMaxStreams(t *testing.T) {
 	bidi20 := &wire.MaxStreamsFrame{Type: protocol.StreamTypeBidi, MaxStreamNum: 20}
 
 	framer := newTestFramer()
-	framer.QueueControlFrame(&wire.MaxStreamsFrame{Type: protocol.StreamTypeUni, MaxStreamNum: 14})
-	framer.QueueControlFrame(uni17)
-	framer.QueueControlFrame(bidi20)
+	framer.QueueMaxStreams(protocol.StreamTypeUni, 14)
+	framer.QueueMaxStreams(protocol.StreamTypeUni, 17)
+	framer.QueueMaxStreams(protocol.StreamTypeBidi, 20)
 	frames, _ := framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	require.Len(t, frames, 2)
 	require.Equal(t, uni17, frames[0].Frame)
@@ -87,7 +87,7 @@ func TestFramerMaxStreams(t *testing.T) {
 	require.Equal(t, frames[:1], retransmitted)
 
 	// a lost frame superseded by a newer limit is not
-	framer.QueueControlFrame(&wire.MaxStreamsFrame{Type: protocol.StreamTypeUni, MaxStreamNum: 23})
+	framer.QueueMaxStreams(protocol.StreamTypeUni, 23)
 	framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
 	frames[0].Handler.OnLost(frames[0].Frame)
 	require.False(t, framer.HasData())
@@ -823,7 +823,7 @@ func TestFramer0RTTRejection(t *testing.T) {
 	framer.QueueControlFrame(&wire.StreamDataBlockedFrame{StreamID: 42, MaximumStreamData: 1337})
 	framer.QueueControlFrame(ping)
 	framer.QueueControlFrame(&wire.StreamsBlockedFrame{StreamLimit: 13})
-	framer.QueueControlFrame(&wire.MaxStreamsFrame{Type: protocol.StreamTypeBidi, MaxStreamNum: 14})
+	framer.QueueMaxStreams(protocol.StreamTypeBidi, 14)
 	framer.QueueControlFrame(pc)
 
 	str := NewMockStreamFrameGetter(gomock.NewController(t))

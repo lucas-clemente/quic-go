@@ -129,26 +129,14 @@ func (f *framer) QueueControlFrame(frame wire.Frame) {
 	f.controlFrameMutex.Lock()
 	defer f.controlFrameMutex.Unlock()
 
-	switch fr := frame.(type) {
-	case *wire.PathResponseFrame:
+	if pr, ok := frame.(*wire.PathResponseFrame); ok {
 		// Only queue up to maxPathResponses PATH_RESPONSE frames.
 		// This limit should be high enough to never be hit in practice,
 		// unless the peer is doing something malicious.
 		if len(f.pathResponses) >= maxPathResponses {
 			return
 		}
-		f.pathResponses = append(f.pathResponses, fr)
-		return
-	case *wire.MaxStreamsFrame:
-		// a newer limit replaces a queued one
-		switch fr.Type {
-		case protocol.StreamTypeUni:
-			f.maxStreamsUni = fr.MaxStreamNum
-			f.maxStreamsUniQueued = true
-		case protocol.StreamTypeBidi:
-			f.maxStreamsBidi = fr.MaxStreamNum
-			f.maxStreamsBidiQueued = true
-		}
+		f.pathResponses = append(f.pathResponses, pr)
 		return
 	}
 	// This is a hack.
@@ -157,6 +145,21 @@ func (f *framer) QueueControlFrame(frame wire.Frame) {
 		return
 	}
 	f.controlFrames = append(f.controlFrames, frame)
+}
+
+// QueueMaxStreams queues a MAX_STREAMS frame, replacing a queued limit for the same stream type.
+func (f *framer) QueueMaxStreams(t protocol.StreamType, num protocol.StreamNum) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	switch t {
+	case protocol.StreamTypeUni:
+		f.maxStreamsUni = num
+		f.maxStreamsUniQueued = true
+	case protocol.StreamTypeBidi:
+		f.maxStreamsBidi = num
+		f.maxStreamsBidiQueued = true
+	}
 }
 
 // AppendStreamFrames appends STREAM frames, retransmitting lost STREAM data before sending new STREAM data.

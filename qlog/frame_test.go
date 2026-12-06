@@ -22,6 +22,10 @@ func check(t *testing.T, f any, expected string) {
 	require.JSONEq(t, expected, buf.String())
 }
 
+func TestPaddingFrame(t *testing.T) {
+	check(t, &PaddingFrame{Length: 37}, `{"frame_type": "padding", "raw": {"payload_length": 37}}`)
+}
+
 func TestPingFrame(t *testing.T) {
 	check(t, &PingFrame{}, `{"frame_type": "ping"}`)
 }

@@ -715,7 +715,7 @@ func TestConnectionUnpacking(t *testing.T) {
 					PacketNumber:     protocol.PacketNumber(0x1337),
 					Version:          protocol.Version1,
 				},
-				Frames:                  []qlog.Frame{},
+				Frames:                  []qlog.Frame{{Frame: &qlog.PaddingFrame{Length: 1}}},
 				ECN:                     qlog.ECNCE,
 				Raw:                     qlog.RawInfo{Length: int(packet.Size()), PayloadLength: 1},
 				DatagramPayloadChecksum: 42,
@@ -759,7 +759,7 @@ func TestConnectionUnpacking(t *testing.T) {
 	packet.ecn = protocol.ECT1
 	packet.rcvTime = rcvTime
 	unpacker.EXPECT().UnpackShortHeader(gomock.Any(), gomock.Any()).Return(
-		protocol.PacketNumber(0x1337), protocol.PacketNumberLen2, protocol.KeyPhaseZero, []byte{0} /* PADDING */, nil,
+		protocol.PacketNumber(0x1337), protocol.PacketNumberLen2, protocol.KeyPhaseZero, []byte{0, 1, 0, 0} /* PADDING, PING, 2x PADDING */, nil,
 	)
 	wasProcessed, err = tc.conn.handleOnePacket(packet, 0, activePathID)
 	require.NoError(t, err)
@@ -772,8 +772,8 @@ func TestConnectionUnpacking(t *testing.T) {
 					PacketNumber:     protocol.PacketNumber(0x1337),
 					KeyPhaseBit:      protocol.KeyPhaseZero,
 				},
-				Raw:    qlog.RawInfo{Length: int(packet.Size()), PayloadLength: 1},
-				Frames: []qlog.Frame{},
+				Raw:    qlog.RawInfo{Length: int(packet.Size()), PayloadLength: 4},
+				Frames: []qlog.Frame{{Frame: &qlog.PaddingFrame{Length: 1}}, {Frame: &qlog.PingFrame{}}, {Frame: &qlog.PaddingFrame{Length: 2}}},
 				ECN:    qlog.ECT1,
 			},
 		},
@@ -865,7 +865,7 @@ func TestConnectionUnpackCoalescedPacket(t *testing.T) {
 				},
 				Raw:                     qlog.RawInfo{Length: int(firstPacketLen), PayloadLength: 1},
 				DatagramPayloadChecksum: 42,
-				Frames:                  []qlog.Frame{},
+				Frames:                  []qlog.Frame{{Frame: &qlog.PaddingFrame{Length: 1}}},
 				ECN:                     qlog.ECT1,
 			},
 			qlog.PacketReceived{
@@ -1871,7 +1871,7 @@ func TestConnectionPacketBuffering(t *testing.T) {
 					},
 					Raw:                     qlog.RawInfo{Length: int(packet1.Size()), PayloadLength: 1},
 					DatagramPayloadChecksum: datagramPayloadChecksum1,
-					Frames:                  []qlog.Frame{},
+					Frames:                  []qlog.Frame{{Frame: &qlog.PaddingFrame{Length: 1}}},
 				},
 				qlog.PacketReceived{
 					Header: qlog.PacketHeader{
@@ -1883,7 +1883,7 @@ func TestConnectionPacketBuffering(t *testing.T) {
 					},
 					Raw:                     qlog.RawInfo{Length: int(packet1.Size()), PayloadLength: 1},
 					DatagramPayloadChecksum: datagramPayloadChecksum2,
-					Frames:                  []qlog.Frame{},
+					Frames:                  []qlog.Frame{{Frame: &qlog.PaddingFrame{Length: 1}}},
 				},
 			},
 			eventRecorder.Events(qlog.PacketReceived{}, qlog.PacketBuffered{}),

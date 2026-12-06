@@ -591,6 +591,23 @@ func TestPragueECNResponse(t *testing.T) {
 	require.Equal(t, window, sender.GetCongestionWindow())
 }
 
+func TestPragueSpuriousLossAfterECNReduction(t *testing.T) {
+	var rttStats utils.RTTStats
+	sender := newRenoSender(&rttStats, maxDatagramSize, 20*maxDatagramSize, true, nil)
+	now := monotime.Now()
+	sender.OnPacketSent(now, 0, maxDatagramSize, true)
+	sender.OnCongestionEvent(0)
+	// acknowledging a packet sent after the loss ends recovery
+	sender.OnPacketSent(now, 1, maxDatagramSize, true)
+	sender.OnPacketAcked(1, maxDatagramSize, maxDatagramSize, now)
+	// The first CE mark halves the window.
+	sender.OnECNCongestionEvent(1, 1, now)
+	// undoing the loss keeps the ECN reduction
+	sender.OnSpuriousLoss(0)
+	require.Equal(t, 10*maxDatagramSize, sender.GetCongestionWindow())
+	require.False(t, sender.inSlowStart())
+}
+
 func TestPragueRTTIndependence(t *testing.T) {
 	var rttStats utils.RTTStats
 	rttStats.UpdateRTT(5*time.Millisecond, 0)

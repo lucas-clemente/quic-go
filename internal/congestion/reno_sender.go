@@ -37,6 +37,13 @@ func (s *renoUndoState) Reset() {
 	*s = renoUndoState{}
 }
 
+// ReduceWindow applies an ECN reduction to the saved window,
+// so that undoing the loss keeps the ECN reduction.
+func (s *renoUndoState) ReduceWindow(reduction float64) {
+	s.congestionWindow = protocol.ByteCount(float64(s.congestionWindow) * (1 - reduction))
+	s.slowStartThreshold = s.congestionWindow
+}
+
 type renoSender struct {
 	hybridSlowStart hybridSlowStart
 	rttStats        *utils.RTTStats
@@ -205,13 +212,12 @@ func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber, ne
 	if reduction == 0 {
 		return
 	}
-	// A later spurious-loss report must not undo this reduction.
-	c.undoState.Reset()
 	c.congestionWindow = max(
 		protocol.ByteCount(float64(c.congestionWindow)*(1-reduction)),
 		c.minCongestionWindow(),
 	)
 	c.slowStartThreshold = c.congestionWindow
+	c.undoState.ReduceWindow(reduction)
 	c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "ecn_ce")
 }
 

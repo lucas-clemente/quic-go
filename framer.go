@@ -89,6 +89,8 @@ type framer struct {
 	maxStreamsBidi       protocol.StreamNum // the latest MAX_STREAMS limit
 	maxStreamsUniQueued  bool               // a MAX_STREAMS frame needs to be sent
 	maxStreamsBidiQueued bool               // a MAX_STREAMS frame needs to be sent
+	maxData              protocol.ByteCount // the latest MAX_DATA limit
+	maxDataQueued        bool               // a MAX_DATA frame needs to be sent
 
 	queuedTooManyControlFrames bool
 }
@@ -106,7 +108,7 @@ func newFramer(connFlowController *connectionFlowController) *framer {
 func (f *framer) HasData() bool {
 	f.controlFrameMutex.Lock()
 	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0 ||
-		f.maxStreamsUniQueued || f.maxStreamsBidiQueued
+		f.maxStreamsUniQueued || f.maxStreamsBidiQueued || f.maxDataQueued
 	f.controlFrameMutex.Unlock()
 
 	if hasControlFrames {
@@ -160,6 +162,15 @@ func (f *framer) QueueMaxStreams(t protocol.StreamType, num protocol.StreamNum) 
 		f.maxStreamsBidi = num
 		f.maxStreamsBidiQueued = true
 	}
+}
+
+// QueueMaxData queues a MAX_DATA frame, replacing a queued limit.
+func (f *framer) QueueMaxData(offset protocol.ByteCount) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	f.maxData = offset
+	f.maxDataQueued = true
 }
 
 // AppendStreamFrames appends STREAM frames, retransmitting lost STREAM data before sending new STREAM data.
@@ -323,6 +334,14 @@ func (f *framer) AppendControlFrames(
 			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerMaxStreamsHandler)(f)})
 			length += frameLen
 			f.maxStreamsBidiQueued = false
+		}
+	}
+	if f.maxDataQueued {
+		frame := &wire.MaxDataFrame{MaximumData: f.maxData}
+		if frameLen := frame.Length(v); length+frameLen <= maxLen {
+			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerMaxDataHandler)(f)})
+			length += frameLen
+			f.maxDataQueued = false
 		}
 	}
 
@@ -591,6 +610,8 @@ func (f *framer) Handle0RTTRejection() {
 	f.maxStreamsBidi = 0
 	f.maxStreamsUniQueued = false
 	f.maxStreamsBidiQueued = false
+	f.maxData = 0
+	f.maxDataQueued = false
 
 	var j int
 	for i, frame := range f.controlFrames {
@@ -627,5 +648,21 @@ func (f *framerMaxStreamsHandler) OnLost(frame wire.Frame) {
 		if msf.MaxStreamNum == f.maxStreamsBidi {
 			f.maxStreamsBidiQueued = true
 		}
+	}
+}
+
+type framerMaxDataHandler framer
+
+var _ ackhandler.FrameHandler = &framerMaxDataHandler{}
+
+func (f *framerMaxDataHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless it was superseded by a newer limit.
+func (f *framerMaxDataHandler) OnLost(frame wire.Frame) {
+	f.controlFrameMutex.Lock()
+	defer f.controlFrameMutex.Unlock()
+
+	if frame.(*wire.MaxDataFrame).MaximumData == f.maxData {
+		f.maxDataQueued = true
 	}
 }

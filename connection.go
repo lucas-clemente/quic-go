@@ -2653,7 +2653,7 @@ func (c *Conn) sendPackets(now monotime.Time) error {
 	}
 
 	if offset := c.connFlowController.GetWindowUpdate(now); offset > 0 {
-		c.framer.QueueControlFrame(&wire.MaxDataFrame{MaximumData: offset})
+		c.framer.QueueMaxData(offset)
 	}
 	if !c.handshakeConfirmed {
 		packet, err := c.packer.PackCoalescedPacket(false, c.maxPacketSize(), now, c.version)

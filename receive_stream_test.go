@@ -276,6 +276,20 @@ func testReceiveStreamFlowControlUpdates(t *testing.T, hasStreamWindowUpdate, ha
 		require.True(t, ok)
 		require.Equal(t, &wire.MaxStreamDataFrame{StreamID: streamID, MaximumStreamData: protocol.ByteCount(n) + streamReceiveWindow}, f.Frame)
 		require.False(t, hasMore)
+
+		// a lost frame is sent again if it carries the latest limit
+		f.Handler.OnLost(&wire.MaxStreamDataFrame{StreamID: streamID, MaximumStreamData: streamReceiveWindow})
+		mockSender.EXPECT().onHasStreamControlFrame(streamID, str).Times(2)
+		f.Handler.OnLost(f.Frame)
+		retransmitted, ok, _ := str.getControlFrame(now)
+		require.True(t, ok)
+		require.Equal(t, f.Frame, retransmitted.Frame)
+
+		// but not once the final size is known
+		f.Handler.OnLost(f.Frame)
+		require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Offset: 4, Fin: true}, now))
+		_, ok, _ = str.getControlFrame(now)
+		require.False(t, ok)
 	}
 	if hasConnWindowUpdate {
 		_, ok, hasMore := str.getControlFrame(now)

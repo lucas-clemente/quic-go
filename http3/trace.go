@@ -1,6 +1,7 @@
 package http3
 
 import (
+	"context"
 	"crypto/tls"
 	"net"
 	"net/http/httptrace"
@@ -98,8 +99,31 @@ func traceTLSHandshakeStart(trace *httptrace.ClientTrace) {
 	}
 }
 
-func traceTLSHandshakeDone(trace *httptrace.ClientTrace, state tls.ConnectionState, err error) {
-	if trace != nil && trace.TLSHandshakeDone != nil {
-		trace.TLSHandshakeDone(state, err)
+func traceTLSHandshakeDone(trace *httptrace.ClientTrace, conn *quic.Conn, err error) {
+	if trace == nil || trace.TLSHandshakeDone == nil {
+		return
+	}
+	if err != nil {
+		trace.TLSHandshakeDone(tls.ConnectionState{}, err)
+		return
+	}
+	select {
+	case <-conn.HandshakeComplete():
+		trace.TLSHandshakeDone(conn.ConnectionState().TLS, nil)
+	default:
+		// DialEarly returned before the handshake finished. Let requests use
+		// the connection while we wait for the outcome of this dial.
+		go func() {
+			select {
+			case <-conn.HandshakeComplete():
+			case <-conn.Context().Done():
+			}
+			state := conn.ConnectionState().TLS
+			var err error
+			if !state.HandshakeComplete {
+				err = context.Cause(conn.Context())
+			}
+			trace.TLSHandshakeDone(state, err)
+		}()
 	}
 }

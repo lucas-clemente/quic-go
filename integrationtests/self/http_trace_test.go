@@ -3,14 +3,17 @@ package self_test
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/require"
 )
@@ -135,4 +138,109 @@ func TestHTTPClientTrace(t *testing.T) {
 			"GotFirstResponseByte", "Got1xxResponse", "Got100Continue",
 		}, events)
 	require.Falsef(t, wait100Continue, "wait 100 continue") // Note: not supported Expect: 100-continue
+}
+
+func TestHTTPClientTrace0RTT(t *testing.T) {
+	for _, outcome := range []string{"accepted", "rejected", "handshake failure"} {
+		t.Run(outcome, func(t *testing.T) {
+			unblock := make(chan struct{})
+			release := sync.OnceFunc(func() { close(unblock) })
+			defer release()
+			port := startHTTPServer(t, newUDPConnLocalhost(t), http.NewServeMux(), func(s *http3.Server) {
+				conf := s.TLSConfig
+				conf.SetSessionTicketKeys([][32]byte{{1}})
+				conf.UnwrapSession = func(ticket []byte, cs tls.ConnectionState) (*tls.SessionState, error) {
+					<-unblock
+					ss, err := conf.DecryptTicket(ticket, cs)
+					if ss != nil && outcome == "rejected" {
+						ss.EarlyData = false
+					}
+					return ss, err
+				}
+			})
+			url := fmt.Sprintf("https://localhost:%d/", port)
+			tlsConf := getTLSClientConfigWithoutServerName()
+			puts := make(chan string, 4)
+			tlsConf.ClientSessionCache = newClientSessionCache(tls.NewLRUClientSessionCache(1), nil, puts)
+			first := &http3.Transport{TLSClientConfig: tlsConf}
+			t.Cleanup(func() { first.Close() })
+			req, err := http.NewRequest(http.MethodGet, url, nil)
+			require.NoError(t, err)
+			resp, err := first.RoundTrip(req)
+			require.NoError(t, err)
+			resp.Body.Close()
+			select {
+			case <-puts:
+			case <-time.After(time.Second):
+				t.Fatal("did not receive session ticket")
+			}
+
+			tr := &http3.Transport{TLSClientConfig: tlsConf.Clone()}
+			if outcome == "handshake failure" {
+				tr.TLSClientConfig.VerifyConnection = func(tls.ConnectionState) error {
+					return errors.New("test handshake failure")
+				}
+			}
+			t.Cleanup(func() { tr.Close() })
+			type result struct {
+				request int
+				state   tls.ConnectionState
+				err     error
+			}
+			done := make(chan result, 2)
+			wrote := make(chan struct{}, 2)
+			responses := make(chan error, 2)
+			for i := range 2 {
+				trace := &httptrace.ClientTrace{
+					TLSHandshakeDone: func(state tls.ConnectionState, err error) { done <- result{i, state, err} },
+					WroteRequest:     func(httptrace.WroteRequestInfo) { wrote <- struct{}{} },
+				}
+				req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), trace), http3.MethodGet0RTT, url, nil)
+				require.NoError(t, err)
+				go func() {
+					resp, err := tr.RoundTrip(req)
+					if resp != nil {
+						resp.Body.Close()
+					}
+					responses <- err
+				}()
+				select {
+				case <-wrote:
+				case <-time.After(time.Second):
+					t.Fatal("request did not use early data")
+				}
+			}
+			select {
+			case <-done:
+				t.Fatal("TLSHandshakeDone called while the handshake was blocked")
+			default:
+			}
+			release()
+			select {
+			case got := <-done:
+				require.Zero(t, got.request, "handshake belongs to the request that started the dial")
+				if outcome == "handshake failure" {
+					require.ErrorContains(t, got.err, "test handshake failure")
+				} else {
+					require.NoError(t, got.err)
+					require.True(t, got.state.HandshakeComplete)
+					require.True(t, got.state.DidResume)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("missing TLSHandshakeDone")
+			}
+			for range 2 {
+				err := <-responses
+				switch outcome {
+				case "accepted":
+					require.NoError(t, err)
+				case "rejected":
+					require.ErrorIs(t, err, quic.Err0RTTRejected)
+				default:
+					require.Error(t, err)
+				}
+			}
+			require.Empty(t, done)
+		})
+	}
 }

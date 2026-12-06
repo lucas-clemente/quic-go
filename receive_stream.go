@@ -537,6 +537,11 @@ func (s *ReceiveStream) getControlFrame(now monotime.Time) (_ ackhandler.Frame, 
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
+	// Don't send STOP_SENDING once the peer reset the stream and doesn't have to deliver any more data.
+	// A FIN, or a RESET_STREAM_AT with unread reliable data, is not enough.
+	if s.isRemoteCancellationEffective() {
+		s.queuedStopSending = false
+	}
 	if !s.queuedStopSending && !s.queuedMaxStreamData {
 		return ackhandler.Frame{}, false, false
 	}
@@ -593,15 +598,8 @@ var _ ackhandler.FrameHandler = &receiveStreamStopSendingHandler{}
 
 func (s *receiveStreamStopSendingHandler) OnAcked(wire.Frame) {}
 
-// OnLost queues the STOP_SENDING frame again, unless the peer reset the stream
-// and doesn't have to deliver any more data.
-// A FIN, or a RESET_STREAM_AT with unread reliable data, is not enough.
 func (s *receiveStreamStopSendingHandler) OnLost(wire.Frame) {
 	s.mutex.Lock()
-	if (*ReceiveStream)(s).isRemoteCancellationEffective() {
-		s.mutex.Unlock()
-		return
-	}
 	s.queuedStopSending = true
 	s.mutex.Unlock()
 	s.sender.onHasStreamControlFrame(s.streamID, (*ReceiveStream)(s))

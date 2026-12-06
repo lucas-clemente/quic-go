@@ -1891,7 +1891,7 @@ func (c *Conn) handleFrames(
 			return false, false, nil, err
 		}
 		if log != nil {
-			// l includes the skipped PADDING frames, and the frame type is minimally encoded
+			// l counts the skipped PADDING frames (1 byte each) and the frame type
 			if n := l - quicvarint.Len(uint64(frameType)); n > 0 {
 				frames = append(frames, qlog.Frame{Frame: &qlog.PaddingFrame{Length: int64(n)}})
 			}

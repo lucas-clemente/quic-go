@@ -2,6 +2,7 @@ package quic
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -15,6 +16,7 @@ import (
 func TestPathManagerOutgoingPathProbing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) {
 				return protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}), true
 			},
@@ -129,6 +131,38 @@ func TestPathManagerOutgoingPathProbing(t *testing.T) {
 	})
 }
 
+func TestPathManagerOutgoingProbeStopsWhenConnectionCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		connCtx, cancelConn := context.WithCancelCause(context.Background())
+		pm := newPathManagerOutgoing(
+			connCtx,
+			func(pathID) (protocol.ConnectionID, bool) { return protocol.ConnectionID{}, false },
+			func(pathID) {},
+			func() {},
+		)
+		p := pm.NewPath(&Transport{}, time.Second, func(pathID) {})
+
+		errChan := make(chan error, 1)
+		go func() { errChan <- p.Probe(context.Background()) }()
+		synctest.Wait()
+		select {
+		case err := <-errChan:
+			t.Fatalf("Probe returned before the connection closed: %v", err)
+		default:
+		}
+
+		closeErr := errors.New("connection closed")
+		cancelConn(closeErr)
+		synctest.Wait()
+		select {
+		case err := <-errChan:
+			require.ErrorIs(t, err, closeErr)
+		default:
+			t.Fatal("Probe did not return when the connection closed")
+		}
+	})
+}
+
 func TestPathManagerOutgoingRetransmissions(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		connIDs := []protocol.ConnectionID{
@@ -138,6 +172,7 @@ func TestPathManagerOutgoingRetransmissions(t *testing.T) {
 		var retiredConnIDs []protocol.ConnectionID
 		scheduledSending := make(chan struct{}, 20)
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) { return connIDs[id], true },
 			func(id pathID) { retiredConnIDs = append(retiredConnIDs, connIDs[id]) },
 			func() { scheduledSending <- struct{}{} },
@@ -253,6 +288,7 @@ func TestPathManagerOutgoingAbandonPath(t *testing.T) {
 		}
 		var retiredPaths []pathID
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) {
 				connID := connIDs[0]
 				connIDs = connIDs[1:]
@@ -320,6 +356,7 @@ func TestPathManagerOutgoingAbandonValidatedPath(t *testing.T) {
 		}
 		var retiredPaths []pathID
 		pm := newPathManagerOutgoing(
+			context.Background(),
 			func(id pathID) (protocol.ConnectionID, bool) {
 				if len(connIDs) == 0 {
 					return protocol.ConnectionID{}, false

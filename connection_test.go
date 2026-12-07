@@ -3655,6 +3655,25 @@ func TestConnectionMigrationAfterClose(t *testing.T) {
 	require.ErrorIs(t, err, net.ErrClosed)
 }
 
+func TestConnectionMigrationAfterCloseBeforeHandshake(t *testing.T) {
+	tc := newClientTestConnection(t, nil, nil, false)
+	tc.conn.setCloseError(&closeError{err: errors.New("connection closed"), immediate: true})
+	_, err := tc.conn.AddPath(&Transport{})
+	require.ErrorIs(t, err, net.ErrClosed)
+}
+
+func TestConnectionMigrationAfterCloseWithMigrationDisabled(t *testing.T) {
+	tc := newClientTestConnection(t, nil, nil, false, connectionOptHandshakeConfirmed())
+	require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
+		InitialSourceConnectionID:       tc.destConnID,
+		OriginalDestinationConnectionID: tc.destConnID,
+		DisableActiveMigration:          true,
+	}))
+	tc.conn.setCloseError(&closeError{err: errors.New("connection closed"), immediate: true})
+	_, err := tc.conn.AddPath(&Transport{})
+	require.ErrorIs(t, err, net.ErrClosed)
+}
+
 func TestConnectionMigrationBeforeHandshakeComplete(t *testing.T) {
 	tc := newClientTestConnection(t, nil, nil, false)
 	tc.conn.restoreTransportParameters(&wire.TransportParameters{}) // remembered for 0-RTT

@@ -3227,6 +3227,7 @@ func (c *Conn) getPathManager() *pathManagerOutgoing {
 
 	// Initialize the path manager
 	new := newPathManagerOutgoing(
+		c.ctx,
 		c.connIDManager.GetConnIDForPath,
 		c.connIDManager.RetireConnIDForPath,
 		c.scheduleSending,
@@ -3242,6 +3243,9 @@ func (c *Conn) getPathManager() *pathManagerOutgoing {
 // AddPath adds a path for connection migration.
 // It fails until the handshake completes.
 func (c *Conn) AddPath(t *Transport) (*Path, error) {
+	if c.closeErr.Load() != nil {
+		return nil, net.ErrClosed
+	}
 	if c.perspective == protocol.PerspectiveServer {
 		return nil, errors.New("server cannot initiate connection migration")
 	}
@@ -3252,9 +3256,6 @@ func (c *Conn) AddPath(t *Transport) (*Path, error) {
 	}
 	if c.peerParams.Load().DisableActiveMigration {
 		return nil, errors.New("server disabled connection migration")
-	}
-	if c.closeErr.Load() != nil {
-		return nil, net.ErrClosed
 	}
 	if err := t.init(false); err != nil {
 		return nil, err

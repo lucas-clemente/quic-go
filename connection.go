@@ -927,7 +927,11 @@ func (c *Conn) switchToNewPath(tr *Transport, now monotime.Time) {
 	}
 
 	initialPacketSize := protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize))
-	c.sentPacketHandler.MigratedPath(now, initialPacketSize)
+	// ECN capability is a property of the socket, not of the path: the socket
+	// used on the new path might not support ECN, even if the socket used for
+	// the initial path did (and vice versa). Re-check it before sending any
+	// packets on the new path, and disable ECN marking if it's not supported.
+	c.sentPacketHandler.MigratedPath(now, initialPacketSize, tr.conn.Capabilities().ECN)
 	c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))
 	c.mtuDiscoverer.Reset(initialPacketSize, c.maxMTU())
 	c.connStateMutex.Lock()
@@ -1328,7 +1332,7 @@ func (c *Conn) handleShortHeaderPacket(
 	}
 	c.queueControlFrame(&wire.NewTokenFrame{Token: token})
 	initialPacketSize := protocol.ByteCount(cmp.Or(c.config.InitialPacketSize, protocol.MinInitialPacketSize))
-	c.sentPacketHandler.MigratedPath(p.rcvTime, initialPacketSize)
+	c.sentPacketHandler.MigratedPath(p.rcvTime, initialPacketSize, c.conn.capabilities().ECN)
 	c.maxPayloadSizeEstimate.Store(uint32(estimateMaxPayloadSize(initialPacketSize)))
 	c.mtuDiscoverer.Reset(initialPacketSize, c.maxMTU())
 	if !c.config.DisablePathMTUDiscovery && c.conn.capabilities().DF {

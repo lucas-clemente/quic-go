@@ -1,6 +1,7 @@
 package quic
 
 import (
+	"errors"
 	"net"
 	"sync/atomic"
 
@@ -37,6 +38,9 @@ type sconn struct {
 
 	// If GSO enabled, and we receive a GSO error for this remote address, GSO is disabled.
 	gotGSOError bool
+	// If ECN is enabled, and sending an ECN-marked packet fails because the
+	// socket doesn't support ECN, ECN is disabled, and packets are sent unmarked.
+	gotECNError bool
 	// Used to catch the error sometimes returned by the first sendmsg call on Linux,
 	// see https://github.com/golang/go/issues/63322.
 	wroteFirstPacket bool
@@ -72,7 +76,22 @@ func newSendConn(c udp.Conn, remote net.Addr, info udp.PacketInfo, logger utils.
 
 func (c *sconn) Write(p []byte, gsoSize uint16, ecn protocol.ECN) error {
 	ai := c.remoteAddrInfo.Load()
+	if c.gotECNError {
+		ecn = protocol.ECNUnsupported
+	}
 	err := c.writePacket(p, ai.addr, ai.oob, gsoSize, ecn)
+	if err != nil && errors.Is(err, udp.ErrECNNotSupported) && ecn != protocol.ECNUnsupported {
+		// The socket doesn't support ECN (which can differ from the socket used
+		// when the connection was created, e.g. after a connection migration).
+		// Disable ECN marking and retry sending the packet unmarked,
+		// instead of failing the connection.
+		c.gotECNError = true
+		if c.logger.Debug() {
+			c.logger.Debugf("ECN not supported on this socket, sending packet to %s without ECN marking", ai.addr)
+		}
+		ecn = protocol.ECNUnsupported
+		err = c.writePacket(p, ai.addr, ai.oob, gsoSize, ecn)
+	}
 	if err != nil && udp.IsGSOError(err) {
 		// disable GSO for future calls
 		c.gotGSOError = true
@@ -110,6 +129,9 @@ func (c *sconn) capabilities() udp.Capabilities {
 	capabilities := c.Capabilities()
 	if capabilities.GSO {
 		capabilities.GSO = !c.gotGSOError
+	}
+	if c.gotECNError {
+		capabilities.ECN = false
 	}
 	return capabilities
 }

@@ -298,7 +298,7 @@ func TestSentPacketHandlerRTTAckEliciting(t *testing.T) {
 	require.Zero(t, getBytesInFlight())
 
 	eventRecorder.Clear()
-	sph.MigratedPath(now, 1200)
+	sph.MigratedPath(now, 1200, true)
 	require.Equal(t,
 		[]qlogwriter.Event{qlog.MetricsUpdated{CongestionWindow: 32 * 1200}},
 		eventRecorder.Events(qlog.MetricsUpdated{}),
@@ -783,7 +783,7 @@ func TestSentPacketHandlerPacketBasedLossDetection(t *testing.T) {
 
 			if encLevel == protocol.Encryption1RTT {
 				// Migration resets the threshold and ignores late ACKs of old losses.
-				sph.MigratedPath(now, 1200)
+				sph.MigratedPath(now, 1200, true)
 				packets.Reset()
 				_, err = sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns[1])}, protocol.Encryption1RTT, now)
 				require.NoError(t, err)
@@ -903,7 +903,7 @@ func TestSentPacketHandlerAdaptiveTimeThreshold(t *testing.T) {
 	for _, migrated := range []bool{false, true} {
 		if migrated {
 			eventRecorder.Clear()
-			sph.MigratedPath(now, 1200)
+			sph.MigratedPath(now, 1200, true)
 			parameters.InitialRTT = utils.DefaultInitialRTT
 			require.Equal(t, []qlogwriter.Event{parameters}, eventRecorder.Events(qlog.RecoveryParametersSet{}))
 		}
@@ -1697,7 +1697,7 @@ func TestSentPacketHandlerECN(t *testing.T) {
 
 	// ECN validation waits for 3 PTOs of the old path after the migration
 	ecnHandler.EXPECT().MigratedPath(now.Add(3 * rttStats.PTO(true)))
-	sph.MigratedPath(now, 1200)
+	sph.MigratedPath(now, 1200, true)
 }
 
 func TestSentPacketHandlerPathProbeBeforeLossTime(t *testing.T) {
@@ -1803,7 +1803,7 @@ func TestSentPacketHandlerPathProbe(t *testing.T) {
 	require.NoError(t, err)
 
 	packets.Lost = packets.Lost[:0]
-	sph.MigratedPath(now, 1200)
+	sph.MigratedPath(now, 1200, true)
 	require.Zero(t, sph.(*sentPacketHandler).getBytesInFlight())
 	require.Equal(t, utils.DefaultInitialRTT, rttStats.SmoothedRTT())
 	require.Equal(t, []protocol.PacketNumber{pn1, pn2}, packets.Lost)
@@ -1962,7 +1962,7 @@ func testSentPacketHandlerRandomized(t *testing.T, seed uint64) {
 			now = now.Add(randDuration(0, 500*time.Millisecond))
 		}
 		if r.Int()%10 == 0 {
-			sph.MigratedPath(now, 1200)
+			sph.MigratedPath(now, 1200, true)
 			now = now.Add(randDuration(0, 500*time.Millisecond))
 		}
 	}
@@ -2229,4 +2229,31 @@ func benchmarkSendAndAcknowledge(b *testing.B, ackEvery, inFlight int) {
 			ranges = ranges[:0]
 		}
 	}
+}
+
+func TestSentPacketHandlerECNDisabledOnMigration(t *testing.T) {
+	rttStats := utils.NewRTTStats()
+	sph := NewSentPacketHandler(
+		0,
+		1200,
+		rttStats,
+		&utils.ConnectionStats{},
+		false,
+		true, // ECN enabled on the initial path
+		nil,
+		protocol.PerspectiveClient,
+		nil,
+		utils.DefaultLogger,
+	).(*sentPacketHandler)
+	sph.DropPackets(protocol.EncryptionHandshake, monotime.Now())
+	sph.handshakeConfirmed = true
+	require.Equal(t, protocol.ECT0, sph.ECNMode(true))
+
+	// the new path's socket doesn't support ECN: ECN marking stops for good
+	sph.MigratedPath(monotime.Now(), 1200, false)
+	require.Equal(t, protocol.ECNUnsupported, sph.ECNMode(true))
+
+	// migrating to a path whose socket supports ECN doesn't re-enable it
+	sph.MigratedPath(monotime.Now(), 1200, true)
+	require.Equal(t, protocol.ECNUnsupported, sph.ECNMode(true))
 }

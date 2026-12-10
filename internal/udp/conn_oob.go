@@ -229,13 +229,13 @@ func (c *oobConn) WritePacket(b []byte, addr net.Addr, packetInfoOOB []byte, gso
 	oob := packetInfoOOB
 	if gsoSize > 0 {
 		if !c.Capabilities().GSO {
-			panic("GSO disabled")
+			return 0, ErrGSONotSupported
 		}
 		oob = appendUDPSegmentSizeMsg(oob, gsoSize)
 	}
 	if ecn != protocol.ECNUnsupported {
 		if !c.Capabilities().ECN {
-			panic("tried to send an ECN-marked packet although ECN is disabled")
+			return 0, ErrECNNotSupported
 		}
 		if remoteUDPAddr, ok := addr.(*net.UDPAddr); ok {
 			if remoteUDPAddr.IP.To4() != nil {

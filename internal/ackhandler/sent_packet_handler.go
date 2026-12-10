@@ -126,8 +126,11 @@ type sentPacketHandler struct {
 	// The alarm timeout
 	alarm alarmTimer
 
-	enableECN  bool
-	ecnTracker ecnHandler
+	enableECN bool
+	// ecnDisabled is set when ECN marking was disabled after a path migration,
+	// because the new path's socket doesn't support ECN
+	ecnDisabled bool
+	ecnTracker  ecnHandler
 
 	perspective protocol.Perspective
 
@@ -1109,7 +1112,7 @@ func (h *sentPacketHandler) GetLossDetectionTimeout() monotime.Time {
 }
 
 func (h *sentPacketHandler) ECNMode(isShortHeaderPacket bool) protocol.ECN {
-	if !h.enableECN {
+	if !h.enableECN || h.ecnDisabled {
 		return protocol.ECNUnsupported
 	}
 	// Before handshake confirmation, 1-RTT packets might be coalesced with long header packets.
@@ -1271,7 +1274,7 @@ func (h *sentPacketHandler) ResetForRetry(now monotime.Time) {
 	h.ptoCount = 0
 }
 
-func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSize protocol.ByteCount) {
+func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSize protocol.ByteCount, ecnSupport bool) {
 	// Packets sent on the old path are expected to have arrived within 3 PTOs of the old path.
 	oldPathDrainTime := now.Add(3 * h.rttStats.PTO(true))
 	h.rttStats.ResetForPathMigration()
@@ -1299,7 +1302,15 @@ func (h *sentPacketHandler) MigratedPath(now monotime.Time, initialMaxDatagramSi
 	h.congestion = congestion.NewRenoSender(h.rttStats, initialMaxDatagramSize, h.qlogger)
 	h.connStats.CongestionWindow.Store(uint64(h.congestion.GetCongestionWindow()))
 	if h.ecnTracker != nil {
-		h.ecnTracker.MigratedPath(oldPathDrainTime)
+		if !ecnSupport {
+			// The socket used on the new path doesn't support ECN.
+			// Disable ECN marking for the remainder of the connection:
+			// marking packets ECN-capable would make the send path fail.
+			h.ecnDisabled = true
+			h.ecnTracker.Disable()
+		} else {
+			h.ecnTracker.MigratedPath(oldPathDrainTime)
+		}
 	}
 	h.qlogRecoveryParametersSet(true)
 	if h.qlogger != nil {

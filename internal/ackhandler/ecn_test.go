@@ -416,3 +416,32 @@ func TestECNPathMigration(t *testing.T) {
 		eventRecorder.Events(),
 	)
 }
+
+func TestECNDisable(t *testing.T) {
+	var eventRecorder events.Recorder
+	ecnTracker := newECNTracker(utils.DefaultLogger, &eventRecorder)
+	// validate ECN on the first path
+	sendECNTestingPackets(t, ecnTracker, &eventRecorder)
+	require.False(t, ecnTracker.HandleNewlyAcked(getAckedPackets(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), 10, 0, 0))
+	require.Equal(t, protocol.ECT0, ecnTracker.Mode())
+	eventRecorder.Clear()
+
+	// disabling ECN (e.g. because the new path's socket doesn't support ECN)
+	// permanently stops ECN marking, and logs a single failure event
+	ecnTracker.Disable()
+	require.Equal(t, protocol.ECNNon, ecnTracker.Mode())
+	require.Equal(t,
+		[]qlogwriter.Event{qlog.ECNStateUpdated{State: qlog.ECNStateFailed, Trigger: ecnFailedSocket}},
+		eventRecorder.Events(),
+	)
+
+	// disabling again is a no-op (no duplicate event)
+	ecnTracker.Disable()
+	require.Len(t, eventRecorder.Events(), 1)
+
+	// a path migration doesn't re-enable ECN validation once disabled:
+	// the socket of the (hypothetically) new path might not support ECN either
+	ecnTracker.MigratedPath(monotime.Now().Add(time.Second))
+	require.Equal(t, protocol.ECNNon, ecnTracker.Mode())
+	require.Len(t, eventRecorder.Events(), 1)
+}

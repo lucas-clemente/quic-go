@@ -3869,3 +3869,73 @@ func TestConnectionSendEmptyDatagram(t *testing.T) {
 	// an empty DATAGRAM frame with a length field is 2 bytes
 	require.Equal(t, &DatagramTooLargeError{}, tc.conn.SendDatagram(nil))
 }
+
+func TestConnectionSwitchToNewPathECN(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		newECN bool
+	}{
+		{name: "new path socket without ECN", newECN: false},
+		{name: "new path socket with ECN", newECN: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mockCtrl := gomock.NewController(t)
+			sph := mockackhandler.NewMockSentPacketHandler(mockCtrl)
+			sender := NewMockSender(mockCtrl)
+			tc := newClientTestConnection(t, mockCtrl, nil, false,
+				connectionOptHandshakeConfirmed(),
+				connectionOptSentPacketHandler(sph),
+				connectionOptSender(sender),
+			)
+			require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
+				InitialSourceConnectionID:       tc.destConnID,
+				OriginalDestinationConnectionID: tc.destConnID,
+			}))
+			now := monotime.Now()
+			conn := NewMockRawConn(mockCtrl)
+			conn.EXPECT().LocalAddr().Return(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 4321})
+			conn.EXPECT().Capabilities().Return(udp.Capabilities{ECN: tt.newECN}).AnyTimes()
+			sender.EXPECT().Close()
+			sph.EXPECT().MigratedPath(now, protocol.ByteCount(protocol.MinInitialPacketSize), tt.newECN)
+			tc.conn.switchToNewPath(&Transport{conn: conn}, now)
+			defer tc.conn.sendQueue.Close()
+		})
+	}
+}
+
+func TestConnectionSwitchToNewPathECNDisabledSocket(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	sph := ackhandler.NewSentPacketHandler(
+		0,
+		protocol.MinInitialPacketSize,
+		utils.NewRTTStats(),
+		&utils.ConnectionStats{},
+		false,
+		true, // connection created with ECN enabled
+		nil,
+		protocol.PerspectiveClient,
+		nil,
+		utils.DefaultLogger,
+	)
+	sender := NewMockSender(mockCtrl)
+	tc := newClientTestConnection(t, mockCtrl, nil, false,
+		connectionOptHandshakeConfirmed(),
+		connectionOptSentPacketHandler(sph),
+		connectionOptSender(sender),
+	)
+	require.NoError(t, tc.conn.handleTransportParameters(&wire.TransportParameters{
+		InitialSourceConnectionID:       tc.destConnID,
+		OriginalDestinationConnectionID: tc.destConnID,
+	}))
+	now := monotime.Now()
+	conn := NewMockRawConn(mockCtrl)
+	conn.EXPECT().LocalAddr().Return(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 4321})
+	conn.EXPECT().Capabilities().Return(udp.Capabilities{ECN: false}).AnyTimes()
+	sender.EXPECT().Close()
+	tc.conn.switchToNewPath(&Transport{conn: conn}, now)
+	defer tc.conn.sendQueue.Close()
+
+	// ECN marking is disabled on the new path, instead of marking packets
+	// that the new path's socket then can't send
+	require.Equal(t, protocol.ECNUnsupported, sph.ECNMode(true))
+}

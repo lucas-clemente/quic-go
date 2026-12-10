@@ -140,3 +140,23 @@ func TestWrapWithoutNetConn(t *testing.T) {
 	_, err := Wrap(struct{ OOBCapablePacketConn }{newUDPConnLocalhost(t)})
 	require.EqualError(t, err, "quic: OOBCapablePacketConn must implement net.Conn or ReadBatch")
 }
+
+func TestWritePacketECNDisabledReturnsError(t *testing.T) {
+	t.Setenv("QUIC_GO_DISABLE_ECN", "true")
+	client := listenUDP(t, "udp4", net.IPv4(127, 0, 0, 1))
+	require.False(t, client.Capabilities().ECN)
+	server := listenUDP(t, "udp4", net.IPv4(127, 0, 0, 1))
+
+	// ECN-marked packets can't be sent on this socket. This must return an error
+	// instead of panicking, so that callers can degrade gracefully.
+	for _, ecn := range []protocol.ECN{protocol.ECNNon, protocol.ECT0, protocol.ECT1, protocol.ECNCE} {
+		_, err := client.WritePacket([]byte("foobar"), server.LocalAddr(), nil, 0, ecn)
+		require.ErrorIs(t, err, ErrECNNotSupported)
+	}
+	// unmarked packets are unaffected
+	_, err := client.WritePacket([]byte("foobar"), server.LocalAddr(), nil, 0, protocol.ECNUnsupported)
+	require.NoError(t, err)
+	p, err := server.ReadPacket()
+	require.NoError(t, err)
+	require.Equal(t, []byte("foobar"), p.Data)
+}

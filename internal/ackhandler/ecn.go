@@ -34,6 +34,8 @@ const (
 	ecnFailedTooFewECNCounts = "ACK contains fewer new ECN counts than acknowledged ECN-marked packets"
 	// ecnFailedManglingDetected is emitted when the path marks all ECN-marked packets as CE
 	ecnFailedManglingDetected = "ECN mangling detected"
+	// ecnFailedSocket is emitted when the socket used for sending doesn't support ECN
+	ecnFailedSocket = "socket doesn't support ECN"
 )
 
 // must fit into an uint8, otherwise numSentTesting and numLostTesting must have a larger type
@@ -45,6 +47,7 @@ type ecnHandler interface {
 	HandleNewlyAcked(packets []packetWithPacketNumber, ect0, ect1, ecnce int64) (congested bool)
 	LostPacket(protocol.PacketNumber)
 	MigratedPath(oldPathDrainTime monotime.Time)
+	Disable()
 }
 
 // The ecnTracker performs ECN validation of a path.
@@ -54,7 +57,10 @@ type ecnHandler interface {
 // all 1-RTT packets must be sent with the marking returned by Mode.
 // The validation logic implemented here strictly follows the algorithm described in RFC 9000 section 13.4.2 and A.4.
 type ecnTracker struct {
-	state                          ecnState
+	state ecnState
+	// disabled is set when ECN marking was disabled using Disable,
+	// because the sending socket doesn't support ECN
+	disabled                       bool
 	numSentTesting, numLostTesting uint8
 
 	firstTestingPacket protocol.PacketNumber
@@ -350,7 +356,29 @@ func (e *ecnTracker) failIfMangled() {
 // MigratedPath restarts ECN validation on a new path.
 // Testing starts once a packet sent after oldPathDrainTime is acknowledged.
 // The ECN counts are kept, since the peer reports them for the entire packet number space.
+// Disable permanently disables ECN marking. It's used when the socket used for
+// sending packets doesn't support ECN (which can differ between the socket used
+// for the initial path and the socket used after a connection migration).
+// Once disabled, ECN validation is not resumed on subsequent path migrations:
+// there's no guarantee that a future path's socket supports ECN either.
+func (e *ecnTracker) Disable() {
+	if e.state == ecnStateFailed && e.disabled {
+		return
+	}
+	e.disabled = true
+	e.state = ecnStateFailed
+	if e.qlogger != nil {
+		e.qlogger.RecordEvent(qlog.ECNStateUpdated{
+			State:   qlog.ECNStateFailed,
+			Trigger: ecnFailedSocket,
+		})
+	}
+}
+
 func (e *ecnTracker) MigratedPath(oldPathDrainTime monotime.Time) {
+	if e.disabled {
+		return
+	}
 	e.state = ecnStateInitial
 	e.numSentTesting = 0
 	e.numLostTesting = 0

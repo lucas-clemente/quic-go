@@ -35,5 +35,8 @@ type SentPacketHandler interface {
 	GetLossDetectionTimeout() monotime.Time
 	OnLossDetectionTimeout(now monotime.Time) error
 
-	MigratedPath(now monotime.Time, initialMaxPacketSize protocol.ByteCount)
+	// MigratedPath must be called when the connection switches to a new path.
+	// ecnSupport indicates whether the socket used on the new path supports ECN.
+	// If it doesn't, ECN marking is disabled for the remainder of the connection.
+	MigratedPath(now monotime.Time, initialMaxPacketSize protocol.ByteCount, ecnSupport bool)
 }

@@ -116,3 +116,26 @@ func TestWrapSyscallConnError(t *testing.T) {
 	_, err := Wrap(&faultySyscallConn{PacketConn: newUDPConnLocalhost(t)})
 	require.ErrorIs(t, err, assert.AnError)
 }
+
+func TestBasicConnWritePacketECN(t *testing.T) {
+	from := newUDPConnLocalhost(t)
+	to := newUDPConnLocalhost(t)
+	c := &basicConn{PacketConn: from}
+	// ECN-marked packets can't be sent on a basicConn. This must return an error
+	// instead of panicking, so that callers can degrade gracefully.
+	for _, ecn := range []protocol.ECN{protocol.ECNNon, protocol.ECT0, protocol.ECT1, protocol.ECNCE} {
+		_, err := c.WritePacket([]byte("foobar"), to.LocalAddr(), nil, 0, ecn)
+		require.ErrorIs(t, err, ErrECNNotSupported)
+	}
+	// unmarked packets are unaffected
+	_, err := c.WritePacket([]byte("foobar"), to.LocalAddr(), nil, 0, protocol.ECNUnsupported)
+	require.NoError(t, err)
+}
+
+func TestBasicConnWritePacketGSO(t *testing.T) {
+	from := newUDPConnLocalhost(t)
+	to := newUDPConnLocalhost(t)
+	c := &basicConn{PacketConn: from}
+	_, err := c.WritePacket([]byte("foobar"), to.LocalAddr(), nil, 3, protocol.ECNUnsupported)
+	require.ErrorIs(t, err, ErrGSONotSupported)
+}

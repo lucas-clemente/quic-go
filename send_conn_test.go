@@ -134,3 +134,23 @@ func TestSendConnRemoteAddrChange(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "lorem ipsum", string(b[:n]))
 }
+
+func TestSendConnECNNotSupported(t *testing.T) {
+	remoteAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1337}
+	rawConn := NewMockRawConn(gomock.NewController(t))
+	rawConn.EXPECT().LocalAddr().Return(&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 14})
+	rawConn.EXPECT().Capabilities().Return(udp.Capabilities{ECN: false})
+	c := newSendConn(rawConn, remoteAddr, udp.PacketInfo{}, utils.DefaultLogger)
+
+	// the raw conn rejects the ECN-marked packet...
+	gomock.InOrder(
+		rawConn.EXPECT().WritePacket([]byte("foobar"), remoteAddr, gomock.Any(), uint16(0), protocol.ECT0).Return(0, udp.ErrECNNotSupported),
+		// ...and the packet is retried without an ECN marking instead of failing
+		rawConn.EXPECT().WritePacket([]byte("foobar"), remoteAddr, gomock.Any(), uint16(0), protocol.ECNUnsupported).Return(6, nil),
+		rawConn.EXPECT().WritePacket([]byte("foobar"), remoteAddr, gomock.Any(), uint16(0), protocol.ECNUnsupported).Return(6, nil),
+	)
+	require.NoError(t, c.Write([]byte("foobar"), 0, protocol.ECT0))
+	// ECN stays disabled for subsequent packets
+	require.NoError(t, c.Write([]byte("foobar"), 0, protocol.ECT1))
+	require.False(t, c.capabilities().ECN)
+}

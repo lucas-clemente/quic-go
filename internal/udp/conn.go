@@ -1,6 +1,7 @@
 package udp
 
 import (
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -37,11 +38,22 @@ type Packet struct {
 }
 
 // Conn reads and writes UDP datagrams, including their ancillary data.
+// ErrECNNotSupported is returned when attempting to send a packet with an ECN
+// marking on a connection that doesn't support ECN.
+var ErrECNNotSupported = errors.New("tried to send an ECN-marked packet although ECN is disabled")
+
+// ErrGSONotSupported is returned when attempting to send a packet using GSO
+// on a connection that doesn't support GSO.
+var ErrGSONotSupported = errors.New("GSO not supported on this connection")
+
 type Conn interface {
 	ReadPacket() (Packet, error)
 	// WritePacket writes a packet on the wire.
 	// gsoSize is the size of a single packet, or 0 to disable GSO.
-	// It is invalid to set gsoSize if capabilities.GSO is not set.
+	// It's invalid to set gsoSize if capabilities.GSO is not set;
+	// WritePacket returns ErrGSONotSupported in that case.
+	// It's invalid to set an ECN marking other than ECNUnsupported if
+	// capabilities.ECN is not set; WritePacket returns ErrECNNotSupported in that case.
 	WritePacket(b []byte, addr net.Addr, packetInfoOOB []byte, gsoSize uint16, ecn protocol.ECN) (int, error)
 	LocalAddr() net.Addr
 	SetReadDeadline(time.Time) error
@@ -149,10 +161,10 @@ func (c *basicConn) ReadPacket() (Packet, error) {
 
 func (c *basicConn) WritePacket(b []byte, addr net.Addr, _ []byte, gsoSize uint16, ecn protocol.ECN) (n int, err error) {
 	if gsoSize != 0 {
-		panic("cannot use GSO with a basicConn")
+		return 0, ErrGSONotSupported
 	}
 	if ecn != protocol.ECNUnsupported {
-		panic("cannot use ECN with a basicConn")
+		return 0, ErrECNNotSupported
 	}
 	return c.WriteTo(b, addr)
 }

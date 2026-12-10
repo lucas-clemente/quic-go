@@ -513,12 +513,12 @@ func (s *ReceiveStream) handleResetStreamFrameImpl(frame *wire.ResetStreamFrame,
 	if s.cancelledRemotely {
 		return nil
 	}
+	s.cancelledRemotely = true
 
 	// don't save the error if the RESET_STREAM frames was received after CancelRead was called
 	if s.cancelledLocally {
 		return nil
 	}
-	s.cancelledRemotely = true
 	s.cancelErr = &StreamError{StreamID: s.streamID, ErrorCode: frame.ErrorCode, Remote: true}
 	s.signalRead()
 	return nil
@@ -537,13 +537,19 @@ func (s *ReceiveStream) getControlFrame(now monotime.Time) (_ ackhandler.Frame, 
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
+	// Don't send STOP_SENDING once the peer reset the stream and doesn't have to deliver any more data.
+	// A FIN, or a RESET_STREAM_AT with unread reliable data, is not enough.
+	if s.isRemoteCancellationEffective() {
+		s.queuedStopSending = false
+	}
 	if !s.queuedStopSending && !s.queuedMaxStreamData {
 		return ackhandler.Frame{}, false, false
 	}
 	if s.queuedStopSending {
 		s.queuedStopSending = false
 		return ackhandler.Frame{
-			Frame: &wire.StopSendingFrame{StreamID: s.streamID, ErrorCode: s.cancelErr.ErrorCode},
+			Frame:   &wire.StopSendingFrame{StreamID: s.streamID, ErrorCode: s.cancelErr.ErrorCode},
+			Handler: (*receiveStreamStopSendingHandler)(s),
 		}, true, s.queuedMaxStreamData
 	}
 
@@ -584,4 +590,17 @@ func (s *ReceiveStream) signalRead() {
 	case s.readChan <- struct{}{}:
 	default:
 	}
+}
+
+type receiveStreamStopSendingHandler ReceiveStream
+
+var _ ackhandler.FrameHandler = &receiveStreamStopSendingHandler{}
+
+func (s *receiveStreamStopSendingHandler) OnAcked(wire.Frame) {}
+
+func (s *receiveStreamStopSendingHandler) OnLost(wire.Frame) {
+	s.mutex.Lock()
+	s.queuedStopSending = true
+	s.mutex.Unlock()
+	s.sender.onHasStreamControlFrame(s.streamID, (*ReceiveStream)(s))
 }

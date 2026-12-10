@@ -713,11 +713,25 @@ func TestReceiveStreamCancellation(t *testing.T) {
 		require.NoError(t, str.handleStreamFrame(&wire.StreamFrame{Data: []byte("foobar"), Fin: true}, monotime.Now()))
 		require.True(t, mockCtrl.Satisfied())
 
+		// a lost STOP_SENDING frame is retransmitted after the FIN and a RESET_STREAM_AT frame:
+		// the peer still has to deliver the reliable data
+		require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 4321, FinalSize: 6, ReliableSize: 3}, monotime.Now()))
+		mockSender.EXPECT().onHasStreamControlFrame(str.StreamID(), str).Times(2)
+		f.Handler.OnLost(f.Frame)
+		f, ok, _ = str.getControlFrame(monotime.Now())
+		require.True(t, ok)
+		require.Equal(t, &wire.StopSendingFrame{StreamID: 42, ErrorCode: 1234}, f.Frame)
+		f.Handler.OnLost(f.Frame)
+
 		// receiving a RESET_STREAM frame after CancelRead has no effect
 		require.NoError(t, str.handleResetStreamFrame(&wire.ResetStreamFrame{StreamID: 42, ErrorCode: 4321, FinalSize: 6}, monotime.Now()))
 		n, err = strWithTimeout.Read([]byte{0})
 		require.Zero(t, n)
 		require.ErrorIs(t, err, &StreamError{StreamID: 42, ErrorCode: 1234, Remote: false})
+
+		// ... but the queued STOP_SENDING frame is not sent anymore
+		_, ok, _ = str.getControlFrame(monotime.Now())
+		require.False(t, ok)
 	})
 }
 

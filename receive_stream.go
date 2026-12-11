@@ -542,6 +542,10 @@ func (s *ReceiveStream) getControlFrame(now monotime.Time) (_ ackhandler.Frame, 
 	if s.isRemoteCancellationEffective() {
 		s.queuedStopSending = false
 	}
+	// The peer doesn't need more flow control credit once it sent the final size, or after CancelRead.
+	if s.finalOffset != protocol.MaxByteCount || s.cancelledLocally {
+		s.queuedMaxStreamData = false
+	}
 	if !s.queuedStopSending && !s.queuedMaxStreamData {
 		return ackhandler.Frame{}, false, false
 	}
@@ -554,11 +558,13 @@ func (s *ReceiveStream) getControlFrame(now monotime.Time) (_ ackhandler.Frame, 
 	}
 
 	s.queuedMaxStreamData = false
+	offset := s.flowController.GetWindowUpdate(now)
+	if offset == 0 { // retransmission of a lost MAX_STREAM_DATA frame
+		offset = s.flowController.ReceiveWindow()
+	}
 	return ackhandler.Frame{
-		Frame: &wire.MaxStreamDataFrame{
-			StreamID:          s.streamID,
-			MaximumStreamData: s.flowController.GetWindowUpdate(now),
-		},
+		Frame:   &wire.MaxStreamDataFrame{StreamID: s.streamID, MaximumStreamData: offset},
+		Handler: (*receiveStreamMaxStreamDataHandler)(s),
 	}, true, false
 }
 
@@ -601,6 +607,24 @@ func (s *receiveStreamStopSendingHandler) OnAcked(wire.Frame) {}
 func (s *receiveStreamStopSendingHandler) OnLost(wire.Frame) {
 	s.mutex.Lock()
 	s.queuedStopSending = true
+	s.mutex.Unlock()
+	s.sender.onHasStreamControlFrame(s.streamID, (*ReceiveStream)(s))
+}
+
+type receiveStreamMaxStreamDataHandler ReceiveStream
+
+var _ ackhandler.FrameHandler = &receiveStreamMaxStreamDataHandler{}
+
+func (s *receiveStreamMaxStreamDataHandler) OnAcked(wire.Frame) {}
+
+// OnLost queues the frame again, unless it was superseded by a newer limit.
+func (s *receiveStreamMaxStreamDataHandler) OnLost(f wire.Frame) {
+	s.mutex.Lock()
+	if f.(*wire.MaxStreamDataFrame).MaximumStreamData != s.flowController.ReceiveWindow() {
+		s.mutex.Unlock()
+		return
+	}
+	s.queuedMaxStreamData = true
 	s.mutex.Unlock()
 	s.sender.onHasStreamControlFrame(s.streamID, (*ReceiveStream)(s))
 }

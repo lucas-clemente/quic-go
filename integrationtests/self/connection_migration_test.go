@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -34,7 +35,8 @@ func TestConnectionMigration(t *testing.T) {
 		tr1 := &quic.Transport{Conn: pc1}
 		defer tr1.Close()
 		pc2 := network.NewConn()
-		tr2 := &quic.Transport{Conn: pc2}
+		// hide the simnet.SimConn methods, so that the Transport uses a socket without ECN support
+		tr2 := &quic.Transport{Conn: struct{ net.PacketConn }{pc2}}
 		defer tr2.Close()
 
 		// packetsOnPath returns the number of packets sent and received on a path

@@ -26,7 +26,6 @@ import (
 	"github.com/quic-go/quic-go/internal/wire"
 	"github.com/quic-go/quic-go/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/quicvarint"
 )
 
 type unpacker interface {
@@ -1880,23 +1879,16 @@ func (c *Conn) handleFrames(
 	for len(data) > 0 {
 		frameType, l, err := c.frameParser.ParseType(data, encLevel)
 		if err != nil {
-			// The frame parser skips over PADDING frames, and returns an io.EOF if the PADDING
-			// frames were the last frames in this packet.
-			if err == io.EOF {
-				if log != nil {
-					frames = append(frames, qlog.Frame{Frame: &qlog.PaddingFrame{Length: int64(l)}})
-				}
-				break
-			}
 			return false, false, nil, err
 		}
-		if log != nil {
-			// l counts the skipped PADDING frames (1 byte each) and the frame type
-			if n := l - quicvarint.Len(uint64(frameType)); n > 0 {
-				frames = append(frames, qlog.Frame{Frame: &qlog.PaddingFrame{Length: int64(n)}})
-			}
-		}
 		data = data[l:]
+
+		if frameType == wire.FrameTypePadding {
+			if log != nil {
+				frames = append(frames, qlog.Frame{Frame: &qlog.PaddingFrame{Length: int64(l)}})
+			}
+			continue
+		}
 
 		if ackhandler.IsFrameTypeAckEliciting(frameType) {
 			isAckEliciting = true

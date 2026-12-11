@@ -35,7 +35,7 @@ func TestParseLessCommonFrameReturnsEOFWhenNothingToRead(t *testing.T) {
 	require.Zero(t, f)
 }
 
-func TestFrameParsingSkipsPaddingFrames(t *testing.T) {
+func TestFrameParsingPaddingFrames(t *testing.T) {
 	parser := NewFrameParser(true, true, true)
 	b := []byte{0, 0} // 2 PADDING frames
 	b, err := (&PingFrame{}).Append(b, protocol.Version1)
@@ -43,21 +43,22 @@ func TestFrameParsingSkipsPaddingFrames(t *testing.T) {
 
 	frameType, l, err := parser.ParseType(b, protocol.Encryption1RTT)
 	require.NoError(t, err)
-	require.Equal(t, 3, l)
-	require.Equal(t, FrameTypePing, frameType)
+	require.Equal(t, 2, l)
+	require.Equal(t, FrameTypePadding, frameType)
 
-	frame, l, err := parser.ParseLessCommonFrame(frameType, b[1:], protocol.Version1)
+	frameType, l, err = parser.ParseType(b[2:], protocol.Encryption1RTT)
 	require.NoError(t, err)
-	require.Zero(t, l)
-	require.IsType(t, &PingFrame{}, frame)
+	require.Equal(t, 1, l)
+	require.Equal(t, FrameTypePing, frameType)
 }
 
 func TestFrameParsingHandlesPaddingAtEnd(t *testing.T) {
 	parser := NewFrameParser(true, true, true)
 	b := []byte{0, 0, 0}
 
-	_, l, err := parser.ParseType(b, protocol.Encryption1RTT)
-	require.ErrorIs(t, err, io.EOF)
+	frameType, l, err := parser.ParseType(b, protocol.Encryption1RTT)
+	require.NoError(t, err)
+	require.Equal(t, FrameTypePadding, frameType)
 	require.Equal(t, 3, l)
 }
 
@@ -963,6 +964,9 @@ func FuzzFrames(f *testing.F) {
 				return
 			}
 			data = data[l:]
+			if frameType == FrameTypePadding {
+				continue
+			}
 
 			var frame Frame
 			switch {

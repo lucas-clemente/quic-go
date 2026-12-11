@@ -76,6 +76,11 @@ type DatagramFrame struct {
 	Length int64
 }
 
+// A PaddingFrame represents a run of consecutive PADDING frames.
+type PaddingFrame struct {
+	Length int64 // number of PADDING frames
+}
+
 func (fs frames) encode(enc *jsontext.Encoder) error {
 	h := encoderHelper{enc: enc}
 	h.WriteToken(jsontext.BeginArray)
@@ -90,6 +95,8 @@ func (fs frames) encode(enc *jsontext.Encoder) error {
 
 func (f Frame) Encode(enc *jsontext.Encoder) error {
 	switch frame := f.Frame.(type) {
+	case *PaddingFrame:
+		return encodePaddingFrame(enc, frame)
 	case *PingFrame:
 		return encodePingFrame(enc, frame)
 	case *AckFrame:
@@ -137,6 +144,19 @@ func (f Frame) Encode(enc *jsontext.Encoder) error {
 	default:
 		panic("unknown frame type")
 	}
+}
+
+func encodePaddingFrame(enc *jsontext.Encoder, f *PaddingFrame) error {
+	h := encoderHelper{enc: enc}
+	h.WriteToken(jsontext.BeginObject)
+	h.WriteToken(jsontext.String("frame_type"))
+	h.WriteToken(jsontext.String("padding"))
+	h.WriteToken(jsontext.String("raw"))
+	if err := (RawInfo{Length: OmitLength, PayloadLength: int(f.Length)}).encode(enc); err != nil {
+		return err
+	}
+	h.WriteToken(jsontext.EndObject)
+	return h.err
 }
 
 func encodePingFrame(enc *jsontext.Encoder, _ *PingFrame) error {
@@ -454,6 +474,8 @@ func frameTypeName(t wire.FrameType) string {
 		return "stream"
 	}
 	switch t {
+	case wire.FrameTypePadding:
+		return "padding"
 	case wire.FrameTypePing:
 		return "ping"
 	case wire.FrameTypeAck, wire.FrameTypeAckECN:

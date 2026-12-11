@@ -54,8 +54,9 @@ type longHeaderPacket struct {
 	frames       []ackhandler.Frame
 	streamFrames []ackhandler.StreamFrame // only used for 0-RTT packets
 
-	length     protocol.ByteCount
-	payloadLen protocol.ByteCount // excluding the packet number and the AEAD tag
+	length        protocol.ByteCount
+	payloadLen    protocol.ByteCount // excluding the packet number and the AEAD tag
+	PaddingLength protocol.ByteCount
 }
 
 type shortHeaderPacket struct {
@@ -72,6 +73,7 @@ type shortHeaderPacket struct {
 	PacketNumberLen protocol.PacketNumberLen
 	KeyPhase        protocol.KeyPhaseBit
 	PayloadLength   protocol.ByteCount // excluding the AEAD tag
+	PaddingLength   protocol.ByteCount
 }
 
 func (p *shortHeaderPacket) IsAckEliciting() bool { return ackhandler.HasAckElicitingFrames(p.Frames) }
@@ -965,12 +967,13 @@ func (p *packetPacker) appendLongHeaderPacket(buffer *udp.PacketBuffer, header *
 	buffer.Data = buffer.Data[:len(buffer.Data)+len(raw)]
 
 	return &longHeaderPacket{
-		header:       header,
-		ack:          pl.ack,
-		frames:       pl.frames,
-		streamFrames: pl.streamFrames,
-		length:       protocol.ByteCount(len(raw)),
-		payloadLen:   payloadLen,
+		header:        header,
+		ack:           pl.ack,
+		frames:        pl.frames,
+		streamFrames:  pl.streamFrames,
+		length:        protocol.ByteCount(len(raw)),
+		payloadLen:    payloadLen,
+		PaddingLength: paddingLen,
 	}, nil
 }
 
@@ -1026,6 +1029,7 @@ func (p *packetPacker) appendShortHeaderPacket(
 		Length:               protocol.ByteCount(len(raw)),
 		DestConnID:           connID,
 		PayloadLength:        payloadLen,
+		PaddingLength:        paddingLen,
 		IsPathMTUProbePacket: isMTUProbePacket,
 	}, nil
 }

@@ -23,7 +23,7 @@ func check(t *testing.T, f any, expected string) {
 }
 
 func TestPaddingFrame(t *testing.T) {
-	check(t, &PaddingFrame{Length: 37}, `{"frame_type": "padding", "raw": {"payload_length": 37}}`)
+	check(t, &PaddingFrame{Length: 37}, `{"frame_type": "padding", "raw": {"length": 37}}`)
 }
 
 func TestPingFrame(t *testing.T) {

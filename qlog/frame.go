@@ -152,7 +152,7 @@ func encodePaddingFrame(enc *jsontext.Encoder, f *PaddingFrame) error {
 	h.WriteToken(jsontext.String("frame_type"))
 	h.WriteToken(jsontext.String("padding"))
 	h.WriteToken(jsontext.String("raw"))
-	if err := (RawInfo{Length: OmitLength, PayloadLength: int(f.Length)}).encode(enc); err != nil {
+	if err := (RawInfo{Length: int(f.Length), PayloadLength: OmitLength}).encode(enc); err != nil {
 		return err
 	}
 	h.WriteToken(jsontext.EndObject)

@@ -40,6 +40,10 @@ Detailed documentation can be found on [quic-go.net](https://quic-go.net/docs/).
 
 Starting with v0.60, quic-go supports use in FIPS 140-3 environments when built with Go 1.26 or newer, using Go standard library cryptography for the QUIC code paths relevant in FIPS mode; see [FIPS140.md](FIPS140.md) for details.
 
+## Viewing qlog Files
+
+quic-go writes qlog files in the format of the current qlog drafts ([draft-ietf-quic-qlog-main-schema](https://datatracker.ietf.org/doc/draft-ietf-quic-qlog-main-schema/), [draft-ietf-quic-qlog-quic-events](https://datatracker.ietf.org/doc/draft-ietf-quic-qlog-quic-events/) and [draft-ietf-quic-qlog-h3-events](https://datatracker.ietf.org/doc/draft-ietf-quic-qlog-h3-events/)). The original [qvis](https://github.com/quiclog/qvis) is unmaintained and only reads an outdated qlog format, so it can't open these files. Use [qvis-react](https://github.com/mjoras/qvis-react) instead: a React rewrite of qvis by [Matt Joras](https://github.com/mjoras) that reads the current drafts. A hosted version is available at [qvis-react.vercel.app](https://qvis-react.vercel.app).
+
 ## Projects using quic-go
 
 | Project                                                   | Description                                                                                                                                                       | Stars                                                                                               |

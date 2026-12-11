@@ -10,6 +10,7 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"testing"
+	"unsafe"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -199,6 +200,117 @@ func TestStreamTryWriteAll(t *testing.T) {
 		},
 		eventRecorder.Events(qlog.FrameCreated{}),
 	)
+}
+
+func TestStreamAvailableBuffer(t *testing.T) {
+	t.Run("small payload (< 64 bytes)", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		qstr := NewMockDatagramStream(mockCtrl)
+		qstr.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
+
+		backing := make([]byte, 0, 1452)
+		qstr.EXPECT().AvailableBuffer().Return(backing)
+		qstr.EXPECT().Write(gomock.Any()).DoAndReturn(func(p []byte) (int, error) {
+			require.Equal(t, getDataFrame([]byte("foobar")), p)
+			require.Equal(t, unsafe.SliceData(backing[:1]), unsafe.SliceData(p))
+			return len(p), nil
+		})
+
+		var eventRecorder events.Recorder
+		str := newStream(qstr, nil, nil, func(io.Reader, *headersFrame) error { return nil }, &eventRecorder)
+		buf := str.AvailableBuffer()
+		require.Empty(t, buf)
+		require.Equal(t, 1452-3, cap(buf))
+		buf = append(buf, "foobar"...)
+
+		n, err := str.Write(buf)
+		require.NoError(t, err)
+		require.Equal(t, 6, n)
+
+		frameLen, payloadLen := expectedFrameLength(t, &dataFrame{Length: 6})
+		require.Equal(t,
+			[]qlogwriter.Event{
+				qlog.FrameCreated{
+					StreamID: 42,
+					Raw:      qlog.RawInfo{Length: frameLen, PayloadLength: payloadLen},
+					Frame:    qlog.Frame{Frame: qlog.DataFrame{}},
+				},
+			},
+			eventRecorder.Events(qlog.FrameCreated{}),
+		)
+	})
+
+	t.Run("medium payload (>= 64 bytes, zero-copy)", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		qstr := NewMockDatagramStream(mockCtrl)
+		qstr.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
+
+		backing := make([]byte, 0, 1452)
+		payload := bytes.Repeat([]byte("x"), 100)
+		qstr.EXPECT().AvailableBuffer().Return(backing)
+
+		var payloadPtr *byte
+		qstr.EXPECT().Write(gomock.Any()).DoAndReturn(func(p []byte) (int, error) {
+			require.Equal(t, getDataFrame(payload), p)
+			require.Equal(t, unsafe.SliceData(backing[:1]), unsafe.SliceData(p))
+			require.Equal(t, payloadPtr, unsafe.SliceData(p[3:]))
+			return len(p), nil
+		})
+
+		str := newStream(qstr, nil, nil, func(io.Reader, *headersFrame) error { return nil }, nil)
+		buf := str.AvailableBuffer()
+		buf = append(buf, payload...)
+		payloadPtr = unsafe.SliceData(buf)
+
+		n, err := str.Write(buf)
+		require.NoError(t, err)
+		require.Equal(t, len(payload), n)
+	})
+
+	t.Run("TryWriteAll zero-copy", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		qstr := NewMockDatagramStream(mockCtrl)
+		qstr.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
+
+		backing := make([]byte, 0, 1452)
+		payload := bytes.Repeat([]byte("y"), 100)
+		qstr.EXPECT().AvailableBuffer().Return(backing)
+
+		var payloadPtr *byte
+		qstr.EXPECT().TryWriteAll(gomock.Any()).DoAndReturn(func(p []byte) error {
+			require.Equal(t, getDataFrame(payload), p)
+			require.Equal(t, unsafe.SliceData(backing[:1]), unsafe.SliceData(p))
+			require.Equal(t, payloadPtr, unsafe.SliceData(p[3:]))
+			return nil
+		})
+
+		str := newStream(qstr, nil, nil, func(io.Reader, *headersFrame) error { return nil }, nil)
+		buf := str.AvailableBuffer()
+		buf = append(buf, payload...)
+		payloadPtr = unsafe.SliceData(buf)
+
+		require.NoError(t, str.TryWriteAll(buf))
+	})
+
+	t.Run("unrelated slice falls back", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		qstr := NewMockDatagramStream(mockCtrl)
+		qstr.EXPECT().StreamID().Return(quic.StreamID(42)).AnyTimes()
+
+		backing := make([]byte, 0, 1452)
+		qstr.EXPECT().AvailableBuffer().Return(backing)
+		var written bytes.Buffer
+		qstr.EXPECT().Write(gomock.Any()).DoAndReturn(written.Write).Times(2)
+
+		str := newStream(qstr, nil, nil, func(io.Reader, *headersFrame) error { return nil }, nil)
+		buf := str.AvailableBuffer()
+		_ = append(buf, "unused"...)
+
+		n, err := str.Write([]byte("other"))
+		require.NoError(t, err)
+		require.Equal(t, 5, n)
+		require.Equal(t, getDataFrame([]byte("other")), written.Bytes())
+	})
 }
 
 func TestRequestStream(t *testing.T) {

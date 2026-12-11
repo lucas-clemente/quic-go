@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/quic-go/quic-go/internal/ackhandler"
 	"github.com/quic-go/quic-go/internal/monotime"
@@ -62,6 +63,8 @@ type SendStream struct {
 	nextFrame *wire.StreamFrame
 	// set if flow control credit for nextFrame was already consumed
 	nextFrameReserved bool
+	// availableFrame holds a pooled STREAM frame whose buffer was returned by AvailableBuffer.
+	availableFrame *wire.StreamFrame
 
 	supportsResetStreamAt bool
 	finishedWriting       bool // set once Close() is called
@@ -110,6 +113,28 @@ func newSendStream(
 // StreamID returns the stream ID.
 func (s *SendStream) StreamID() StreamID {
 	return s.streamID // same for receiveStream and sendStream
+}
+
+// AvailableBuffer returns an empty buffer with spare capacity.
+// It is intended to be appended to and passed to an immediately succeeding
+// [SendStream.Write], [SendStream.WriteWithLimit], or [SendStream.TryWriteAll] call,
+// avoiding an extra data copy.
+// The buffer is only valid until the next write call on the stream.
+func (s *SendStream) AvailableBuffer() []byte {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	if s.availableFrame == nil {
+		s.availableFrame = wire.GetStreamFrame()
+	}
+	return s.availableFrame.Data[:0:cap(s.availableFrame.Data)]
+}
+
+func (s *SendStream) matchesAvailableFrame(p []byte) bool {
+	if s.availableFrame == nil || len(p) == 0 || len(p) > cap(s.availableFrame.Data) {
+		return false
+	}
+	return unsafe.SliceData(p) == unsafe.SliceData(s.availableFrame.Data[:cap(s.availableFrame.Data)])
 }
 
 // Write writes data to the stream.
@@ -193,6 +218,18 @@ func (s *SendStream) tryWriteAll(p []byte) (bool /* is newly completed */, bool 
 	}
 
 	if s.nextFrame == nil {
+		if s.matchesAvailableFrame(p) {
+			f := s.availableFrame
+			s.availableFrame = nil
+			f.Offset = s.writeOffset
+			f.StreamID = s.streamID
+			f.DataLenPresent = true
+			f.Fin = false
+			f.Data = f.Data[:len(p)]
+			s.nextFrame = f
+			s.nextFrameReserved = true
+			return false, true, nil
+		}
 		s.nextFrame = wire.GetStreamFrame()
 		s.nextFrame.Offset = s.writeOffset
 		s.nextFrame.StreamID = s.streamID
@@ -269,12 +306,20 @@ func (s *SendStream) write(p []byte, limiter func(int) int) (bool /* is newly co
 		// allowing us to set the FIN bit on that frame (instead of sending an empty STREAM frame with FIN).
 		if s.canBufferStreamFrame() && len(s.dataForWriting) > 0 {
 			if s.nextFrame == nil {
-				f := wire.GetStreamFrame()
+				var f *wire.StreamFrame
+				if s.matchesAvailableFrame(s.dataForWriting) {
+					f = s.availableFrame
+					s.availableFrame = nil
+					f.Data = f.Data[:len(s.dataForWriting)]
+				} else {
+					f = wire.GetStreamFrame()
+					f.Data = f.Data[:len(s.dataForWriting)]
+					copy(f.Data, s.dataForWriting)
+				}
 				f.Offset = s.writeOffset
 				f.StreamID = s.streamID
 				f.DataLenPresent = true
-				f.Data = f.Data[:len(s.dataForWriting)]
-				copy(f.Data, s.dataForWriting)
+				f.Fin = false
 				s.nextFrame = f
 			} else {
 				l := len(s.nextFrame.Data)
@@ -495,14 +540,22 @@ func (s *SendStream) popNewStreamFrame(maxDataLen protocol.ByteCount) (_ *wire.S
 		return nextFrame, s.nextFrame != nil || s.dataForWriting != nil
 	}
 
-	f := wire.GetStreamFrame()
+	var f *wire.StreamFrame
+	if s.matchesAvailableFrame(s.dataForWriting) && protocol.ByteCount(len(s.dataForWriting)) <= maxDataLen {
+		f = s.availableFrame
+		s.availableFrame = nil
+		f.Data = f.Data[:len(s.dataForWriting)]
+		s.dataForWriting = nil
+		s.signalWrite()
+	} else {
+		f = wire.GetStreamFrame()
+		f.Data = f.Data[:0]
+		s.getDataForWriting(f, maxDataLen)
+	}
 	f.Fin = false
 	f.StreamID = s.streamID
 	f.Offset = s.writeOffset
 	f.DataLenPresent = true
-	f.Data = f.Data[:0]
-
-	s.getDataForWriting(f, maxDataLen)
 	return f, s.dataForWriting != nil || s.nextFrame != nil || s.finishedWriting
 }
 
@@ -587,6 +640,7 @@ func (s *SendStream) Close() error {
 		return nil
 	}
 	s.finishedWriting = true
+	s.availableFrame = nil
 	cancelled := s.resetErr != nil
 	if cancelled {
 		s.cancellationFlagged = true
@@ -637,6 +691,9 @@ func (s *SendStream) returnFramesToPool() {
 		s.nextFrame = nil
 	}
 	s.nextFrameReserved = false
+	// Do not return s.availableFrame to the pool, since the caller might still
+	// hold a slice returned by AvailableBuffer.
+	s.availableFrame = nil
 }
 
 // CancelWrite aborts sending on this stream.

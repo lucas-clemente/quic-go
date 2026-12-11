@@ -42,6 +42,44 @@ func (m *MockDatagramStream) EXPECT() *MockDatagramStreamMockRecorder {
 	return m.recorder
 }
 
+// AvailableBuffer mocks base method.
+func (m *MockDatagramStream) AvailableBuffer() []byte {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AvailableBuffer")
+	ret0, _ := ret[0].([]byte)
+	return ret0
+}
+
+// AvailableBuffer indicates an expected call of AvailableBuffer.
+func (mr *MockDatagramStreamMockRecorder) AvailableBuffer() *MockDatagramStreamAvailableBufferCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AvailableBuffer", reflect.TypeOf((*MockDatagramStream)(nil).AvailableBuffer))
+	return &MockDatagramStreamAvailableBufferCall{Call: call}
+}
+
+// MockDatagramStreamAvailableBufferCall wrap *gomock.Call
+type MockDatagramStreamAvailableBufferCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockDatagramStreamAvailableBufferCall) Return(arg0 []byte) *MockDatagramStreamAvailableBufferCall {
+	c.Call = c.Call.Return(arg0)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockDatagramStreamAvailableBufferCall) Do(f func() []byte) *MockDatagramStreamAvailableBufferCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockDatagramStreamAvailableBufferCall) DoAndReturn(f func() []byte) *MockDatagramStreamAvailableBufferCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}
+
 // CancelRead mocks base method.
 func (m *MockDatagramStream) CancelRead(arg0 quic.StreamErrorCode) {
 	m.ctrl.T.Helper()

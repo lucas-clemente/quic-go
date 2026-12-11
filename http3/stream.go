@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"time"
+	"unsafe"
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/quic-go/quic-go/quicvarint"
 
 	"github.com/quic-go/qpack"
 )
@@ -26,6 +28,7 @@ type datagramStream interface {
 	SetReadDeadline(time.Time) error
 	SetWriteDeadline(time.Time) error
 	SetPriority(urgency int8, incremental bool)
+	AvailableBuffer() []byte
 	TryWriteAll([]byte) error
 	SendDatagram(b []byte) error
 	ReceiveDatagram(ctx context.Context) ([]byte, error)
@@ -42,6 +45,9 @@ type Stream struct {
 	frameParser *frameParser
 
 	buf []byte // used as a temporary buffer when writing the HTTP/3 frame headers
+
+	availableBuf          []byte
+	availableBufHeaderLen int
 
 	bytesRemainingInFrame uint64
 
@@ -123,12 +129,67 @@ func (s *Stream) hasMoreData() bool {
 	return s.bytesRemainingInFrame > 0
 }
 
+// AvailableBuffer returns an empty buffer with spare capacity.
+// It is intended to be appended to and passed to an immediately succeeding
+// [Stream.Write] or [Stream.TryWriteAll] call, avoiding an extra data copy.
+// The buffer is only valid until the next write call on the stream.
+func (s *Stream) AvailableBuffer() []byte {
+	b := s.datagramStream.AvailableBuffer()
+	headerReserve := 1 + int(quicvarint.Len(uint64(cap(b))))
+	if cap(b) <= headerReserve {
+		s.availableBuf = nil
+		s.availableBufHeaderLen = 0
+		return nil
+	}
+	s.availableBuf = b[:cap(b)]
+	s.availableBufHeaderLen = headerReserve
+	return s.availableBuf[headerReserve:headerReserve:len(s.availableBuf)]
+}
+
+func (s *Stream) frameFromAvailableBuf(b []byte) (framed []byte, headerLen int, ok bool) {
+	avail := s.availableBuf
+	reserve := s.availableBufHeaderLen
+	s.availableBuf = nil
+	s.availableBufHeaderLen = 0
+
+	if len(avail) == 0 || len(b) == 0 || len(b) > len(avail)-reserve {
+		return nil, 0, false
+	}
+	if unsafe.SliceData(b) != unsafe.SliceData(avail[reserve:]) {
+		return nil, 0, false
+	}
+	hdr := (&dataFrame{Length: uint64(len(b))}).Append(avail[:0])
+	if len(hdr) < reserve {
+		copy(avail[len(hdr):], b)
+	}
+	return avail[:len(hdr)+len(b)], len(hdr), true
+}
+
 // Write writes data to the stream.
 //
 // It can only be used after the response header has been sent.
 func (s *Stream) Write(b []byte) (int, error) {
 	if s.missingHeader {
+		s.availableBuf = nil
+		s.availableBufHeaderLen = 0
 		return 0, errors.New("http3: invalid use of Stream.Write before sending the response header")
+	}
+	if framed, hdrLen, ok := s.frameFromAvailableBuf(b); ok {
+		if s.qlogger != nil {
+			s.qlogger.RecordEvent(qlog.FrameCreated{
+				StreamID: s.StreamID(),
+				Raw: qlog.RawInfo{
+					Length:        len(framed),
+					PayloadLength: len(b),
+				},
+				Frame: qlog.Frame{Frame: qlog.DataFrame{}},
+			})
+		}
+		n, err := s.writeUnframed(framed)
+		if n <= hdrLen {
+			return 0, err
+		}
+		return n - hdrLen, err
 	}
 	s.buf = s.buf[:0]
 	s.buf = (&dataFrame{Length: uint64(len(b))}).Append(s.buf)
@@ -153,11 +214,16 @@ func (s *Stream) Write(b []byte) (int, error) {
 // It can only be used after the response header has been sent.
 func (s *Stream) TryWriteAll(b []byte) error {
 	if s.missingHeader {
+		s.availableBuf = nil
+		s.availableBufHeaderLen = 0
 		return errors.New("http3: invalid use of Stream.TryWriteAll before sending the response header")
 	}
-	data := make([]byte, 0, frameHeaderLen+len(b))
-	data = (&dataFrame{Length: uint64(len(b))}).Append(data)
-	data = append(data, b...)
+	data, _, ok := s.frameFromAvailableBuf(b)
+	if !ok {
+		data = make([]byte, 0, frameHeaderLen+len(b))
+		data = (&dataFrame{Length: uint64(len(b))}).Append(data)
+		data = append(data, b...)
+	}
 	if err := s.datagramStream.TryWriteAll(data); err != nil {
 		return maybeReplaceError(err)
 	}
@@ -265,6 +331,12 @@ func (s *RequestStream) StreamID() quic.StreamID {
 // It is nil if qlog is not enabled.
 func (s *RequestStream) QlogTrace() qlogwriter.Trace {
 	return s.str.QlogTrace()
+}
+
+// AvailableBuffer returns an empty buffer with spare capacity.
+// See [Stream.AvailableBuffer] for more details.
+func (s *RequestStream) AvailableBuffer() []byte {
+	return s.str.AvailableBuffer()
 }
 
 // Write writes data to the stream.

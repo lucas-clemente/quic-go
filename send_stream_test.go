@@ -15,6 +15,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
 
 	"github.com/quic-go/quic-go/internal/ackhandler"
 	"github.com/quic-go/quic-go/internal/monotime"
@@ -1930,4 +1931,225 @@ func TestSendStreamResetStreamAtRandomized(t *testing.T) {
 	t.Logf("highest received offset: %d", highestOffset)
 	require.GreaterOrEqual(t, highestOffset, reliableOffset)
 	require.Equal(t, data[:reliableOffset], received[:reliableOffset])
+}
+
+func TestSendStreamAvailableBuffer(t *testing.T) {
+	t.Run("Write zero-copy", func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockCtrl := gomock.NewController(t)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		buf := str.AvailableBuffer()
+		require.Empty(t, buf)
+		require.Equal(t, int(protocol.MaxPacketBufferSize), cap(buf))
+
+		buf = append(buf, "foobar"...)
+		ptr := unsafe.SliceData(buf)
+
+		mockSender.EXPECT().onHasStreamData(streamID, str)
+		n, err := str.Write(buf)
+		require.NoError(t, err)
+		require.Equal(t, 6, n)
+
+		frame, _, hasMore := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
+		require.False(t, hasMore)
+		require.Equal(t, []byte("foobar"), frame.Frame.Data)
+		require.Equal(t, ptr, unsafe.SliceData(frame.Frame.Data))
+		frame.Handler.OnAcked(frame.Frame)
+	})
+
+	t.Run("TryWriteAll zero-copy", func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockCtrl := gomock.NewController(t)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		buf := str.AvailableBuffer()
+		buf = append(buf, "hello world"...)
+		ptr := unsafe.SliceData(buf)
+
+		mockSender.EXPECT().onHasStreamData(streamID, str)
+		require.NoError(t, str.TryWriteAll(buf))
+
+		frame, _, hasMore := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
+		require.False(t, hasMore)
+		require.Equal(t, []byte("hello world"), frame.Frame.Data)
+		require.Equal(t, ptr, unsafe.SliceData(frame.Frame.Data))
+		frame.Handler.OnAcked(frame.Frame)
+	})
+
+	t.Run("WriteWithLimit zero-copy", func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockCtrl := gomock.NewController(t)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		buf := str.AvailableBuffer()
+		buf = append(buf, "limited"...)
+		ptr := unsafe.SliceData(buf)
+
+		hasData := make(chan struct{})
+		mockSender.EXPECT().onHasStreamData(streamID, str).Do(func(protocol.StreamID, *SendStream) { close(hasData) })
+
+		errChan := make(chan error, 1)
+		go func() {
+			n, err := str.WriteWithLimit(buf, func(maxBytes int) int { return maxBytes })
+			if err == nil && n != 7 {
+				err = fmt.Errorf("expected 7 bytes written, got %d", n)
+			}
+			errChan <- err
+		}()
+
+		<-hasData
+		frame, _, hasMore := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
+		require.False(t, hasMore)
+		require.Equal(t, []byte("limited"), frame.Frame.Data)
+		require.Equal(t, ptr, unsafe.SliceData(frame.Frame.Data))
+		frame.Handler.OnAcked(frame.Frame)
+		require.NoError(t, <-errChan)
+	})
+
+	t.Run("append exceeds capacity falls back to copy", func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockCtrl := gomock.NewController(t)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		payload := bytes.Repeat([]byte("a"), int(protocol.MaxPacketBufferSize)+100)
+		buf := str.AvailableBuffer()
+		buf = append(buf, payload...)
+
+		hasData := make(chan struct{})
+		mockSender.EXPECT().onHasStreamData(streamID, str).Do(func(protocol.StreamID, *SendStream) { close(hasData) })
+
+		errChan := make(chan error, 1)
+		go func() {
+			n, err := str.Write(buf)
+			if err == nil && n != len(payload) {
+				err = fmt.Errorf("expected %d bytes written, got %d", len(payload), n)
+			}
+			errChan <- err
+		}()
+
+		<-hasData
+		var received []byte
+		for len(received) < len(payload) {
+			frame, _, _ := str.popStreamFrame(protocol.MaxPacketBufferSize, protocol.Version1)
+			if frame.Frame != nil {
+				received = append(received, frame.Frame.Data...)
+				frame.Handler.OnAcked(frame.Frame)
+			} else {
+				runtime.Gosched()
+			}
+		}
+		require.NoError(t, <-errChan)
+		require.Equal(t, payload, received)
+	})
+
+	t.Run("unrelated slice falls back to copy", func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockCtrl := gomock.NewController(t)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		buf := str.AvailableBuffer()
+		_ = append(buf, "unused"...)
+
+		mockSender.EXPECT().onHasStreamData(streamID, str)
+		n, err := str.Write([]byte("actual"))
+		require.NoError(t, err)
+		require.Equal(t, 6, n)
+
+		frame, _, hasMore := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
+		require.False(t, hasMore)
+		require.Equal(t, []byte("actual"), frame.Frame.Data)
+		frame.Handler.OnAcked(frame.Frame)
+	})
+
+	t.Run("second AvailableBuffer reuses buffer", func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockCtrl := gomock.NewController(t)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		b1 := str.AvailableBuffer()
+		b1 = append(b1, "first"...)
+		b2 := str.AvailableBuffer()
+		require.Empty(t, b2)
+		require.Equal(t, unsafe.SliceData(b1[:1]), unsafe.SliceData(b2[:1]))
+	})
+
+	t.Run("coalesces into existing nextFrame", func(t *testing.T) {
+		const streamID protocol.StreamID = 42
+		mockCtrl := gomock.NewController(t)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		mockSender.EXPECT().onHasStreamData(streamID, str).Times(2)
+		n, err := str.Write([]byte("hello "))
+		require.NoError(t, err)
+		require.Equal(t, 6, n)
+
+		buf := str.AvailableBuffer()
+		buf = append(buf, "world"...)
+		n, err = str.Write(buf)
+		require.NoError(t, err)
+		require.Equal(t, 5, n)
+
+		frame, _, hasMore := str.popStreamFrame(protocol.MaxByteCount, protocol.Version1)
+		require.False(t, hasMore)
+		require.Equal(t, []byte("hello world"), frame.Frame.Data)
+		frame.Handler.OnAcked(frame.Frame)
+	})
+}
+
+func BenchmarkSendStreamWrite(b *testing.B) {
+	const streamID protocol.StreamID = 42
+	payload := bytes.Repeat([]byte("a"), 1200)
+
+	b.Run("regular", func(b *testing.B) {
+		mockCtrl := gomock.NewController(b)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		mockSender.EXPECT().onHasStreamData(streamID, gomock.Any()).AnyTimes()
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			if _, err := str.Write(payload); err != nil {
+				b.Fatal(err)
+			}
+			frame, _, _ := str.popStreamFrame(protocol.MaxPacketBufferSize, protocol.Version1)
+			frame.Handler.OnAcked(frame.Frame)
+		}
+	})
+
+	b.Run("AvailableBuffer", func(b *testing.B) {
+		mockCtrl := gomock.NewController(b)
+		mockFC := newTestStreamFlowControllerWithSendWindow(streamID, protocol.MaxByteCount)
+		mockSender := NewMockStreamSender(mockCtrl)
+		mockSender.EXPECT().onHasStreamData(streamID, gomock.Any()).AnyTimes()
+		str := newSendStream(context.Background(), streamID, mockSender, mockFC, false)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			buf := str.AvailableBuffer()
+			buf = buf[:len(payload)]
+			if _, err := str.Write(buf); err != nil {
+				b.Fatal(err)
+			}
+			frame, _, _ := str.popStreamFrame(protocol.MaxPacketBufferSize, protocol.Version1)
+			frame.Handler.OnAcked(frame.Frame)
+		}
+	})
 }

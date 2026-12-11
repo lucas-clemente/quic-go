@@ -136,6 +136,12 @@ func (s *Stream) Peek(b []byte) (int, error) {
 	return s.receiveStr.Peek(b)
 }
 
+// AvailableBuffer returns an empty buffer with spare capacity.
+// See [SendStream.AvailableBuffer] for more details.
+func (s *Stream) AvailableBuffer() []byte {
+	return s.sendStr.AvailableBuffer()
+}
+
 // Write writes data to the stream.
 // Write can be made to time out using [Stream.SetWriteDeadline] or [Stream.SetDeadline].
 // If the stream was canceled, the error is a [StreamError].

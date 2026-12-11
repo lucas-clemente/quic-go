@@ -264,8 +264,10 @@ func encodeCryptoFrame(enc *jsontext.Encoder, f *CryptoFrame) error {
 	h.WriteToken(jsontext.String("crypto"))
 	h.WriteToken(jsontext.String("offset"))
 	h.WriteToken(jsontext.Int(f.Offset))
-	h.WriteToken(jsontext.String("length"))
-	h.WriteToken(jsontext.Int(f.Length))
+	h.WriteToken(jsontext.String("raw"))
+	if err := (RawInfo{Length: OmitLength, PayloadLength: int(f.Length)}).encode(enc); err != nil {
+		return err
+	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err
 }
@@ -292,11 +294,13 @@ func encodeStreamFrame(enc *jsontext.Encoder, f *StreamFrame) error {
 	h.WriteToken(jsontext.Int(int64(f.StreamID)))
 	h.WriteToken(jsontext.String("offset"))
 	h.WriteToken(jsontext.Int(f.Offset))
-	h.WriteToken(jsontext.String("length"))
-	h.WriteToken(jsontext.Int(f.Length))
 	if f.Fin {
 		h.WriteToken(jsontext.String("fin"))
 		h.WriteToken(jsontext.True)
+	}
+	h.WriteToken(jsontext.String("raw"))
+	if err := (RawInfo{Length: OmitLength, PayloadLength: int(f.Length)}).encode(enc); err != nil {
+		return err
 	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err
@@ -539,8 +543,10 @@ func encodeDatagramFrame(enc *jsontext.Encoder, f *DatagramFrame) error {
 	h.WriteToken(jsontext.BeginObject)
 	h.WriteToken(jsontext.String("frame_type"))
 	h.WriteToken(jsontext.String("datagram"))
-	h.WriteToken(jsontext.String("length"))
-	h.WriteToken(jsontext.Int(f.Length))
+	h.WriteToken(jsontext.String("raw"))
+	if err := (RawInfo{Length: OmitLength, PayloadLength: int(f.Length)}).encode(enc); err != nil {
+		return err
+	}
 	h.WriteToken(jsontext.EndObject)
 	return h.err
 }

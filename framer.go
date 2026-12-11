@@ -89,7 +89,6 @@ type framer struct {
 	maxStreamsBidi       protocol.StreamNum // the latest MAX_STREAMS limit
 	maxStreamsUniQueued  bool               // a MAX_STREAMS frame needs to be sent
 	maxStreamsBidiQueued bool               // a MAX_STREAMS frame needs to be sent
-	maxData              protocol.ByteCount // the latest MAX_DATA limit
 	maxDataQueued        bool               // a MAX_DATA frame needs to be sent
 
 	queuedTooManyControlFrames bool
@@ -164,12 +163,11 @@ func (f *framer) QueueMaxStreams(t protocol.StreamType, num protocol.StreamNum) 
 	}
 }
 
-// QueueMaxData queues a MAX_DATA frame, replacing a queued limit.
-func (f *framer) QueueMaxData(offset protocol.ByteCount) {
+// QueueMaxData queues a MAX_DATA frame with the current connection-level limit.
+func (f *framer) QueueMaxData() {
 	f.controlFrameMutex.Lock()
 	defer f.controlFrameMutex.Unlock()
 
-	f.maxData = offset
 	f.maxDataQueued = true
 }
 
@@ -337,7 +335,7 @@ func (f *framer) AppendControlFrames(
 		}
 	}
 	if f.maxDataQueued {
-		frame := &wire.MaxDataFrame{MaximumData: f.maxData}
+		frame := &wire.MaxDataFrame{MaximumData: f.connFlowController.ReceiveWindow()}
 		if frameLen := frame.Length(v); length+frameLen <= maxLen {
 			frames = append(frames, ackhandler.Frame{Frame: frame, Handler: (*framerMaxDataHandler)(f)})
 			length += frameLen
@@ -610,7 +608,6 @@ func (f *framer) Handle0RTTRejection() {
 	f.maxStreamsBidi = 0
 	f.maxStreamsUniQueued = false
 	f.maxStreamsBidiQueued = false
-	f.maxData = 0
 	f.maxDataQueued = false
 
 	var j int
@@ -662,7 +659,7 @@ func (f *framerMaxDataHandler) OnLost(frame wire.Frame) {
 	f.controlFrameMutex.Lock()
 	defer f.controlFrameMutex.Unlock()
 
-	if frame.(*wire.MaxDataFrame).MaximumData == f.maxData {
+	if frame.(*wire.MaxDataFrame).MaximumData == f.connFlowController.ReceiveWindow() {
 		f.maxDataQueued = true
 	}
 }

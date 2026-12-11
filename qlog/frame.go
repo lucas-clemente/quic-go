@@ -474,6 +474,8 @@ func frameTypeName(t wire.FrameType) string {
 		return "stream"
 	}
 	switch t {
+	case wire.FrameTypePadding:
+		return "padding"
 	case wire.FrameTypePing:
 		return "ping"
 	case wire.FrameTypeAck, wire.FrameTypeAckECN:

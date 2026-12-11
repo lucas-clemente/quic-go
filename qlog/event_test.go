@@ -494,7 +494,7 @@ func TestPacketSent(t *testing.T) {
 		"raw": {"length": 987, "payload_length": 1337},
 		"frames": [
 			{"frame_type": "max_stream_data", "stream_id": 42, "maximum": 987},
-			{"frame_type": "stream", "stream_id": 123, "offset": 1234, "length": 6, "fin": true}
+			{"frame_type": "stream", "stream_id": 123, "offset": 1234, "fin": true, "raw": {"payload_length": 6}}
 		],
 		"ecn": "CE"
 	}`, ev)
@@ -575,7 +575,7 @@ func TestPacketReceived(t *testing.T) {
 		"raw": {"length": 789, "payload_length": 1234},
 		"frames": [
 			{"frame_type": "max_stream_data", "stream_id": 42, "maximum": 987},
-			{"frame_type": "stream", "stream_id": 123, "offset": 1234, "length": 6, "fin": true}
+			{"frame_type": "stream", "stream_id": 123, "offset": 1234, "fin": true, "raw": {"payload_length": 6}}
 		],
 		"ecn": "ECT(0)",
 		"datagram_payload_checksum": 42
@@ -625,7 +625,7 @@ func testPacketReceived1RTT(t *testing.T, datagramPayloadChecksum DatagramPayloa
 		"raw": {"length": 789, "payload_length": 1234},
 		"frames": [
 			{"frame_type": "max_stream_data", "stream_id": 42, "maximum": 987},
-			{"frame_type": "stream", "stream_id": 123, "offset": 1234, "length": 6, "fin": true}
+			{"frame_type": "stream", "stream_id": 123, "offset": 1234, "fin": true, "raw": {"payload_length": 6}}
 		],
 		"ecn": "ECT(1)"
 	}`, checksum), ev)

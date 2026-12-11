@@ -179,7 +179,7 @@ func TestCryptoFrame(t *testing.T) {
 		`{
 			"frame_type": "crypto",
 			"offset": 1337,
-			"length": 6
+			"raw": {"payload_length": 6}
 		}`,
 	)
 }
@@ -213,7 +213,7 @@ func TestStreamFrame(t *testing.T) {
 				"stream_id": 42,
 				"offset": 1337,
 				"fin": true,
-				"length": 9876
+				"raw": {"payload_length": 9876}
 			}`,
 		},
 		{
@@ -227,7 +227,7 @@ func TestStreamFrame(t *testing.T) {
 				"frame_type": "stream",
 				"stream_id": 42,
 				"offset": 1337,
-				"length": 3
+				"raw": {"payload_length": 3}
 			}`,
 		},
 	}
@@ -475,7 +475,7 @@ func TestDatagramFrame(t *testing.T) {
 		&DatagramFrame{Length: 1337},
 		`{
 			"frame_type": "datagram",
-			"length": 1337
+			"raw": {"payload_length": 1337}
 		}`,
 	)
 }

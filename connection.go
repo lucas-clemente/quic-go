@@ -2652,8 +2652,8 @@ func (c *Conn) sendPackets(now monotime.Time) error {
 		return nil
 	}
 
-	if offset := c.connFlowController.GetWindowUpdate(now); offset > 0 {
-		c.framer.QueueControlFrame(&wire.MaxDataFrame{MaximumData: offset})
+	if c.connFlowController.GetWindowUpdate(now) > 0 {
+		c.framer.QueueMaxData()
 	}
 	if !c.handshakeConfirmed {
 		packet, err := c.packer.PackCoalescedPacket(false, c.maxPacketSize(), now, c.version)

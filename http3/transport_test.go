@@ -261,13 +261,20 @@ func TestTransportConnectionReuse(t *testing.T) {
 	_, err = tr.RoundTrip(reqFail)
 	require.Error(t, err)
 
-	// ... and is then used for the second request
+	// ... and is then used for the second request ...
 	req2 := httptest.NewRequest(http.MethodGet, "https://quic-go.net/file2.html", nil)
 	cl.EXPECT().RoundTrip(req2).Return(&http.Response{Request: req2}, nil)
 	rsp, err = tr.RoundTrip(req2)
 	require.NoError(t, err)
 	require.Same(t, req2, rsp.Request)
 	require.Equal(t, 1, dialCount)
+
+	// ... until it is closed
+	require.NoError(t, conn.CloseWithError(0, ""))
+	cl.EXPECT().RoundTrip(req2).Return(&http.Response{Request: req2}, nil)
+	_, err = tr.RoundTrip(req2)
+	require.NoError(t, err)
+	require.Equal(t, 2, dialCount)
 }
 
 // Requests reuse the same underlying QUIC connection.

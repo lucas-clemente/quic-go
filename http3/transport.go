@@ -67,6 +67,16 @@ func (r *roundTripperWithCount) IsIdle() bool {
 	}
 }
 
+// Alive reports whether the dial is in progress, or it succeeded and the connection isn't closed.
+func (r *roundTripperWithCount) Alive() bool {
+	select {
+	case <-r.dialing:
+		return r.dialErr == nil && r.conn.Context().Err() == nil
+	default:
+		return true
+	}
+}
+
 func (r *roundTripperWithCount) Close() error {
 	r.cancel()
 	<-r.dialing
@@ -320,7 +330,7 @@ func (t *Transport) getClient(ctx context.Context, hostname string, onlyCached b
 	}
 
 	cl, ok := t.clients[hostname]
-	if !ok {
+	if !ok || !cl.Alive() {
 		if onlyCached {
 			return nil, false, ErrNoCachedConn
 		}

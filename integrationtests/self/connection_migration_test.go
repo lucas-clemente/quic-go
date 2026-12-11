@@ -155,6 +155,14 @@ func TestConnectionMigration(t *testing.T) {
 			}
 		}
 		require.Equal(t, []string{"1"}, slices.Compact(responseTuples))
+		require.Equal(t, []qlogwriter.Event{
+			qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "1"},
+			qlog.TupleValidationUpdated{State: qlog.TupleValidationStateSucceeded, Tuple: "1"},
+		}, clientEvents.Events(qlog.TupleValidationUpdated{}))
+		require.Equal(t, []qlogwriter.Event{
+			qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "0"},
+			qlog.TupleValidationUpdated{State: qlog.TupleValidationStateSucceeded, Tuple: "0"},
+		}, serverEvents.Events(qlog.TupleValidationUpdated{}))
 
 		// make sure that no more packets are sent on path 2 before switching to the path
 		c2 := packetsOnPath(pc2)

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"net"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/quic-go/quic-go/internal/ackhandler"
@@ -11,6 +12,8 @@ import (
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/utils"
 	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/quic-go/quic-go/qlog"
+	"github.com/quic-go/quic-go/qlogwriter"
 )
 
 type pathID int64
@@ -46,19 +49,22 @@ type pathManager struct {
 	getConnID    func(pathID) (_ protocol.ConnectionID, ok bool)
 	retireConnID func(pathID)
 
-	logger utils.Logger
+	logger  utils.Logger
+	qlogger qlogwriter.Recorder
 }
 
 func newPathManager(
 	getConnID func(pathID) (_ protocol.ConnectionID, ok bool),
 	retireConnID func(pathID),
 	logger utils.Logger,
+	qlogger qlogwriter.Recorder,
 ) *pathManager {
 	return &pathManager{
 		paths:        make([]*path, 0, maxPaths+1),
 		getConnID:    getConnID,
 		retireConnID: retireConnID,
 		logger:       logger,
+		qlogger:      qlogger,
 	}
 }
 
@@ -113,6 +119,9 @@ func (pm *pathManager) HandlePacket(
 	// * sent on the next packet once nextProbeTime has passed, and
 	// * repeated until a PATH_RESPONSE arrives, ignoring ACKs and loss.
 	if !p.validated && !t.Before(p.nextProbeTime) {
+		if len(p.pathChallenges) == 0 {
+			pm.logTupleValidation(p, qlog.TupleValidationStateStarted)
+		}
 		backoffFactor := 1 << len(p.pathChallenges)
 		p.nextProbeTime = t.Add(utils.DefaultInitialRTT * time.Duration(backoffFactor))
 		var b [8]byte
@@ -152,6 +161,9 @@ func (pm *pathManager) GetOrCreatePath(remoteAddr net.Addr, t monotime.Time) (_ 
 			return invalidPathID, false, false
 		}
 		// evict the oldest path, if the last packet was received more than pathTimeout ago
+		if len(pm.paths[0].pathChallenges) > 0 {
+			pm.logTupleValidation(pm.paths[0], qlog.TupleValidationStateAbandoned)
+		}
 		pm.retireConnID(pm.paths[0].id)
 		pm.paths = pm.paths[1:]
 	}
@@ -175,6 +187,7 @@ func (pm *pathManager) HandlePathResponseFrame(f *wire.PathResponseFrame) {
 			p.validated = true
 			p.pathChallenges = nil
 			pm.logger.Debugf("path %s validated", p.addr)
+			pm.logTupleValidation(p, qlog.TupleValidationStateSucceeded)
 			break
 		}
 	}
@@ -188,10 +201,21 @@ func (pm *pathManager) SwitchToPath(addr net.Addr) {
 			pm.logger.Debugf("switching to path %d (%s)", path.id, addr)
 			continue
 		}
+		if len(path.pathChallenges) > 0 {
+			pm.logTupleValidation(path, qlog.TupleValidationStateAbandoned)
+		}
 		pm.retireConnID(path.id)
 	}
 	clear(pm.paths)
 	pm.paths = pm.paths[:0]
+}
+
+// The server's TupleIDs are the path IDs.
+func (pm *pathManager) logTupleValidation(p *path, state qlog.TupleValidationState) {
+	if pm.qlogger == nil {
+		return
+	}
+	pm.qlogger.RecordEvent(qlog.TupleValidationUpdated{State: state, Tuple: strconv.FormatInt(int64(p.id), 10)})
 }
 
 func addrsEqual(addr1, addr2 net.Addr) bool {

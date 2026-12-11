@@ -11,6 +11,9 @@ import (
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/utils"
 	"github.com/quic-go/quic-go/internal/wire"
+	"github.com/quic-go/quic-go/qlog"
+	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/quic-go/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/require"
 )
@@ -25,10 +28,12 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 		protocol.ParseConnectionID([]byte{3, 4, 5, 6, 7, 8, 9, 0}),
 	}
 	var retiredConnIDs []protocol.ConnectionID
+	var eventRecorder events.Recorder
 	pm := newPathManager(
 		func(id pathID) (protocol.ConnectionID, bool) { return connIDs[id], true },
 		func(id pathID) { retiredConnIDs = append(retiredConnIDs, connIDs[id]) },
 		utils.DefaultLogger,
+		&eventRecorder,
 	)
 	now := monotime.Now()
 	// the connection creates the path before handling the packet's frames
@@ -136,6 +141,13 @@ func TestPathManagerIntentionalMigration(t *testing.T) {
 	require.NotEqual(t, frames[0].Frame.(*wire.PathChallengeFrame).Data, pc1.Data)
 	require.False(t, shouldSwitch)
 	require.Equal(t, []protocol.ConnectionID{connIDs[0]}, retiredConnIDs)
+	require.Equal(t, []qlogwriter.Event{
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "0"},
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "1"},
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateSucceeded, Tuple: "1"},
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateAbandoned, Tuple: "0"},
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "2"},
+	}, eventRecorder.Events(qlog.TupleValidationUpdated{}))
 }
 
 func TestPathManagerMultipleProbes(t *testing.T) {
@@ -146,6 +158,7 @@ func TestPathManagerMultipleProbes(t *testing.T) {
 		func(id pathID) (protocol.ConnectionID, bool) { return connIDs[id], true },
 		func(id pathID) {},
 		utils.DefaultLogger,
+		nil,
 	)
 	now := monotime.Now()
 	// first receive a packet without a PATH_CHALLENGE
@@ -201,6 +214,7 @@ func TestPathManagerNATRebinding(t *testing.T) {
 		func(id pathID) (protocol.ConnectionID, bool) { return connIDs[id], true },
 		func(id pathID) { retiredConnIDs = append(retiredConnIDs, connIDs[id]) },
 		utils.DefaultLogger,
+		nil,
 	)
 
 	now := monotime.Now()
@@ -239,6 +253,7 @@ func TestPathManagerRetransmissions(t *testing.T) {
 				},
 				func(pathID) { t.Fatal("didn't expect a connection ID to be retired") },
 				utils.DefaultLogger,
+				nil,
 			)
 			addr := &net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000}
 			now := monotime.Now()
@@ -310,10 +325,12 @@ func TestPathManagerLimits(t *testing.T) {
 		connIDs = append(connIDs, protocol.ParseConnectionID(b))
 	}
 	var retiredConnIDs []protocol.ConnectionID
+	var eventRecorder events.Recorder
 	pm := newPathManager(
 		func(id pathID) (protocol.ConnectionID, bool) { return connIDs[id], true },
 		func(id pathID) { retiredConnIDs = append(retiredConnIDs, connIDs[id]) },
 		utils.DefaultLogger,
+		&eventRecorder,
 	)
 
 	now := monotime.Now()
@@ -358,6 +375,12 @@ func TestPathManagerLimits(t *testing.T) {
 	now = firstPathTime.Add(pathTimeout + time.Second)
 	connIDIndex := maxPaths
 	pm.GetOrCreatePath(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + maxPaths}, now)
+	require.Equal(t, []qlogwriter.Event{
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "0"},
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "1"},
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: "2"},
+		qlog.TupleValidationUpdated{State: qlog.TupleValidationStateAbandoned, Tuple: "0"},
+	}, eventRecorder.Events(qlog.TupleValidationUpdated{}))
 	connID, frames, _ = pm.HandlePacket(&net.UDPAddr{IP: net.IPv4(1, 2, 3, 4), Port: 1000 + maxPaths}, now, nil, true)
 	require.NotEmpty(t, frames)
 	require.Equal(t, connIDs[connIDIndex], connID)

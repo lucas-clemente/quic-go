@@ -1037,6 +1037,28 @@ func (e ECNStateUpdated) Encode(enc *jsontext.Encoder, _ time.Time) error {
 	return h.err
 }
 
+type TupleValidationUpdated struct {
+	State TupleValidationState
+	// Tuple is the TupleID of the network tuple that is being validated.
+	// It is empty for the tuple that the TupleID "" is assigned to.
+	Tuple string
+}
+
+func (e TupleValidationUpdated) Name() string { return "quic:tuple_validation_updated" }
+
+func (e TupleValidationUpdated) Encode(enc *jsontext.Encoder, _ time.Time) error {
+	h := encoderHelper{enc: enc}
+	h.WriteToken(jsontext.BeginObject)
+	h.WriteToken(jsontext.String("new"))
+	h.WriteToken(jsontext.String(string(e.State)))
+	if e.Tuple != "" {
+		h.WriteToken(jsontext.String("tuple"))
+		h.WriteToken(jsontext.String(e.Tuple))
+	}
+	h.WriteToken(jsontext.EndObject)
+	return h.err
+}
+
 type ALPNInformation struct {
 	ChosenALPN string
 }

@@ -331,6 +331,20 @@ const (
 	ECNStateCapable ECNState = "capable"
 )
 
+// TupleValidationState is the state of path validation on a tuple (see Section 8.2 of RFC 9000)
+type TupleValidationState string
+
+const (
+	// TupleValidationStateStarted means that the first PATH_CHALLENGE was sent
+	TupleValidationStateStarted TupleValidationState = "started"
+	// TupleValidationStateSucceeded means that a matching PATH_RESPONSE was received
+	TupleValidationStateSucceeded TupleValidationState = "succeeded"
+	// TupleValidationStateFailed means that the validation was given up, and the tuple is considered unusable
+	TupleValidationStateFailed TupleValidationState = "failed"
+	// TupleValidationStateAbandoned means that the validation was stopped for another reason
+	TupleValidationStateAbandoned TupleValidationState = "abandoned"
+)
+
 type ConnectionCloseTrigger string
 
 const (

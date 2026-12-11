@@ -1078,6 +1078,15 @@ func TestECNStateUpdatedWithTrigger(t *testing.T) {
 	}`, ev)
 }
 
+func TestTupleValidationUpdated(t *testing.T) {
+	name, ev := testEventEncoding(t, &TupleValidationUpdated{State: TupleValidationStateStarted, Tuple: "1"})
+	require.Equal(t, "quic:tuple_validation_updated", name)
+	require.JSONEq(t, `{"new": "started", "tuple": "1"}`, ev)
+
+	_, ev = testEventEncoding(t, &TupleValidationUpdated{State: TupleValidationStateSucceeded})
+	require.JSONEq(t, `{"new": "succeeded"}`, ev)
+}
+
 func TestALPNInformation(t *testing.T) {
 	name, ev := testEventEncoding(t, &ALPNInformation{
 		ChosenALPN: "h3",

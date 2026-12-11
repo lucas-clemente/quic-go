@@ -232,7 +232,9 @@ func (pm *pathManagerOutgoing) NewPath(t *Transport, initialRTT time.Duration, e
 	}
 }
 
-func (pm *pathManagerOutgoing) NextPathToProbe() (_ protocol.ConnectionID, _ ackhandler.Frame, _ *Transport, hasPath bool) {
+// NextPathToProbe returns the next PATH_CHALLENGE to send.
+// startsValidation is true for the first PATH_CHALLENGE of a path validation.
+func (pm *pathManagerOutgoing) NextPathToProbe() (_ protocol.ConnectionID, _ ackhandler.Frame, _ *Transport, startsValidation, hasPath bool) {
 	pm.mx.Lock()
 	defer pm.mx.Unlock()
 
@@ -249,16 +251,18 @@ func (pm *pathManagerOutgoing) NextPathToProbe() (_ protocol.ConnectionID, _ ack
 		pm.pathsToProbe = pm.pathsToProbe[1:]
 	}
 	if id == invalidPathID {
-		return protocol.ConnectionID{}, ackhandler.Frame{}, nil, false
+		return protocol.ConnectionID{}, ackhandler.Frame{}, nil, false, false
 	}
 
 	connID, ok := pm.getConnID(id)
 	if !ok {
-		return protocol.ConnectionID{}, ackhandler.Frame{}, nil, false
+		return protocol.ConnectionID{}, ackhandler.Frame{}, nil, false, false
 	}
 
 	var b [8]byte
 	_, _ = rand.Read(b[:])
+	// a probe queued before the path was validated is sent anyway, but doesn't start a validation
+	startsValidation = !p.isValidated && len(p.pathChallenges) == 0
 	p.pathChallenges = append(p.pathChallenges, b)
 
 	pm.pathsToProbe = pm.pathsToProbe[1:]
@@ -271,7 +275,7 @@ func (pm *pathManagerOutgoing) NextPathToProbe() (_ protocol.ConnectionID, _ ack
 		Frame:   &wire.PathChallengeFrame{Data: b},
 		Handler: (*pathManagerOutgoingAckHandler)(pm),
 	}
-	return connID, frame, p.tr, true
+	return connID, frame, p.tr, startsValidation, true
 }
 
 // Transport returns the Transport of the path.
@@ -287,7 +291,8 @@ func (pm *pathManagerOutgoing) Transport(id pathID) (*Transport, bool) {
 	return p.tr, true
 }
 
-func (pm *pathManagerOutgoing) HandlePathResponseFrame(f *wire.PathResponseFrame) {
+// HandlePathResponseFrame returns the Transport of the path that the PATH_RESPONSE validated.
+func (pm *pathManagerOutgoing) HandlePathResponseFrame(f *wire.PathResponseFrame) (_ *Transport, validated bool) {
 	pm.mx.Lock()
 	defer pm.mx.Unlock()
 
@@ -299,10 +304,12 @@ func (pm *pathManagerOutgoing) HandlePathResponseFrame(f *wire.PathResponseFrame
 				p.isValidated = true
 				p.pathChallenges = nil
 				close(p.validated)
+				return p.tr, true
 			}
 			break
 		}
 	}
+	return nil, false
 }
 
 func (pm *pathManagerOutgoing) ShouldSwitchPath() (pathID, *Transport, bool) {

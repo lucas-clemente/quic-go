@@ -6,6 +6,7 @@ import (
 
 	"github.com/quic-go/quic-go/internal/protocol"
 	"github.com/quic-go/quic-go/internal/qerr"
+	"github.com/quic-go/quic-go/qlogwriter/jsontext"
 )
 
 type (
@@ -74,8 +75,34 @@ func (s streamType) String() string {
 
 type version protocol.Version
 
+func (v version) Encode(enc *jsontext.Encoder) error {
+	h := encoderHelper{enc: enc}
+	h.WriteToken(jsontext.BeginObject)
+	h.WriteToken(jsontext.String("value"))
+	h.WriteToken(jsontext.String(fmt.Sprintf("%08x", uint32(v))))
+	if name := v.String(); name != "" {
+		h.WriteToken(jsontext.String("name"))
+		h.WriteToken(jsontext.String(name))
+	}
+	h.WriteToken(jsontext.EndObject)
+	return h.err
+}
+
 func (v version) String() string {
-	return fmt.Sprintf("%x", uint32(v))
+	//nolint:exhaustive // Other versions have no name.
+	switch protocol.Version(v) {
+	case 0:
+		return "version_negotiation"
+	case protocol.Version1:
+		return "v1"
+	case protocol.Version2:
+		return "v2"
+	default:
+		if v&0x0f0f0f0f == 0x0a0a0a0a {
+			return "reserved"
+		}
+		return ""
+	}
 }
 
 func encLevelToPacketNumberSpace(encLevel protocol.EncryptionLevel) string {

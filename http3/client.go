@@ -222,11 +222,8 @@ func (c *ClientConn) handleControlStream(str *quic.ReceiveStream, fp *frameParse
 }
 
 func (c *ClientConn) onStreamsEmpty() {
-	c.streamMx.Lock()
-	defer c.streamMx.Unlock()
-
 	// The server is performing a graceful shutdown.
-	if c.maxStreamID != invalidStreamID {
+	if c.goAwayCtx.Err() != nil && !c.rawConn.HasActiveStreams() {
 		c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
 	}
 }

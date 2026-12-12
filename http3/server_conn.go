@@ -53,7 +53,10 @@ func newRawServerConn(
 	c.rawConn = newRawConn(conn, enableDatagrams, maxHeaderBytes, c.onStreamsEmpty, c.handleControlStream, qlogger, logger)
 	if idleTimeout > 0 {
 		c.idleTimer = time.AfterFunc(idleTimeout, func() {
-			conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "idle timeout")
+			// onStreamsEmpty might have reset the timer after a new stream was tracked.
+			if !c.rawConn.HasActiveStreams() {
+				conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "idle timeout")
+			}
 		})
 	}
 	return c

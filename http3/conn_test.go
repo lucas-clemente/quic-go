@@ -86,6 +86,27 @@ func TestConnReceiveSettings(t *testing.T) {
 	)
 }
 
+func TestConnOnStreamsEmptyWithoutLocks(t *testing.T) {
+	clientConn, _ := newConnPair(t)
+
+	var conn *rawConn
+	var str *stateTrackingStream
+	var called bool
+	conn = newRawConn(clientConn, false, 0, func() {
+		// deadlocks if the connection or the stream is still locked
+		require.False(t, conn.HasActiveStreams())
+		_, err := str.ReceiveDatagram(context.Background())
+		require.Error(t, err)
+		called = true
+	}, nopControlStrHandler, nil, nil)
+	qstr, err := clientConn.OpenStream()
+	require.NoError(t, err)
+	str = conn.TrackStream(qstr)
+	str.CancelRead(1)
+	str.CancelWrite(1)
+	require.True(t, called)
+}
+
 func TestConnRejectDuplicateStreams(t *testing.T) {
 	t.Run("control stream", func(t *testing.T) {
 		testConnRejectDuplicateStreams(t, streamTypeControlStream)

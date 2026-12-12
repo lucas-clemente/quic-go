@@ -45,6 +45,7 @@ type rawConn struct {
 	rcvdQPACKDecoderStr atomic.Bool
 	controlStrHandler   func(*quic.ReceiveStream, *frameParser) // is called *after* the SETTINGS frame was parsed
 
+	// onStreamsEmpty is called without holding any locks, so a new stream might have been tracked since.
 	onStreamsEmpty func()
 
 	settings         *Settings
@@ -215,10 +216,11 @@ func (c *rawConn) ConnectionState() quic.ConnectionState {
 
 func (c *rawConn) clearStream(id quic.StreamID) {
 	c.streamMx.Lock()
-	defer c.streamMx.Unlock()
-
 	delete(c.streams, id)
-	if len(c.streams) == 0 {
+	empty := len(c.streams) == 0
+	c.streamMx.Unlock()
+
+	if empty {
 		c.onStreamsEmpty()
 	}
 }

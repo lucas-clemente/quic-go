@@ -52,6 +52,29 @@ func TestCongestionControl(t *testing.T) {
 	require.Zero(t, statsDualPI2.PacketsLost)
 }
 
+func TestCongestionControlPrague(t *testing.T) {
+	const (
+		bandwidth = 10_000_000 // bits per second
+		rtt       = 40 * time.Millisecond
+	)
+	t.Setenv("QUIC_GO_ENABLE_PRAGUE", "true")
+	throughput, stats := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, true)
+	throughputBleached, statsBleached := measureBulkTransfer(t, simnet.LinkSettings{Bandwidth: bandwidth, DualPI2: true}, rtt, false)
+	t.Logf("Prague: %.2f Mbit/s, %d packets lost, smoothed RTT %s",
+		throughput/1e6, stats.PacketsLost, stats.SmoothedRTT)
+	t.Logf("Prague, ECN bleached: %.2f Mbit/s, %d packets lost, smoothed RTT %s",
+		throughputBleached/1e6, statsBleached.PacketsLost, statsBleached.SmoothedRTT)
+
+	require.Greater(t, throughput, 0.9*bandwidth)
+	require.Less(t, throughput, 1.1*bandwidth)
+	// the L4S queue keeps the queuing delay at about 1 ms
+	require.Less(t, stats.SmoothedRTT, rtt+5*time.Millisecond)
+	require.Zero(t, stats.PacketsLost)
+	// ECN validation fails, and Prague responds to loss like Reno
+	require.Greater(t, throughputBleached, 0.9*bandwidth)
+	require.Less(t, throughputBleached, 1.1*bandwidth)
+}
+
 // measureBulkTransfer sends 10 MB over a link with the given uplink settings.
 // It returns the throughput in bits per second, and the sender's connection stats.
 func measureBulkTransfer(t *testing.T, uplink simnet.LinkSettings, rtt time.Duration, ecn bool) (throughput float64, stats quic.ConnectionStats) {

@@ -1414,8 +1414,8 @@ func TestSentPacketHandlerCongestion(t *testing.T) {
 	gomock.InOrder(
 		cong.EXPECT().MaybeExitSlowStart(),
 		cong.EXPECT().OnCongestionEvent(pns[0]),
-		cong.EXPECT().OnPacketAcked(pns[2], protocol.ByteCount(1000), protocol.ByteCount(5000)),
-		cong.EXPECT().OnPacketAcked(pns[3], protocol.ByteCount(1000), protocol.ByteCount(5000)),
+		cong.EXPECT().OnPacketAcked(pns[2], protocol.ByteCount(1000), protocol.ByteCount(5000), gomock.Any()),
+		cong.EXPECT().OnPacketAcked(pns[3], protocol.ByteCount(1000), protocol.ByteCount(5000), gomock.Any()),
 	)
 	_, err := sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns[2], pns[3])}, protocol.EncryptionInitial, ackTime)
 	require.NoError(t, err)
@@ -1564,7 +1564,7 @@ func TestSentPacketHandlerECN(t *testing.T) {
 	cong := mocks.NewMockSendAlgorithm(mockCtrl)
 	cong.EXPECT().GetCongestionWindow().AnyTimes()
 	cong.EXPECT().OnPacketSent(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
-	cong.EXPECT().OnPacketAcked(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	cong.EXPECT().OnPacketAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 	cong.EXPECT().MaybeExitSlowStart().AnyTimes()
 	ecnHandler := NewMockECNHandler(mockCtrl)
 	rttStats := utils.NewRTTStats()
@@ -1618,11 +1618,11 @@ func TestSentPacketHandlerECN(t *testing.T) {
 	cong.EXPECT().OnCongestionEvent(gomock.Any())
 	ecnHandler.EXPECT().LostPacket(pns[0])
 	ecnHandler.EXPECT().LostPacket(ackOnly) // ACK-only packets are reported as lost as well
-	ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), int64(10), int64(11), int64(12)).DoAndReturn(func(packets []packetWithPacketNumber, _, _, _ int64) bool {
+	ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), int64(10), int64(11), int64(12)).DoAndReturn(func(packets []packetWithPacketNumber, _, _, _ int64) int64 {
 		require.Len(t, packets, 2)
 		require.Equal(t, pns[2], packets[0].PacketNumber)
 		require.Equal(t, pns[3], packets[1].PacketNumber)
-		return false
+		return 0
 	})
 	_, err := sph.ReceivedAck(
 		&wire.AckFrame{
@@ -1641,8 +1641,8 @@ func TestSentPacketHandlerECN(t *testing.T) {
 	now = now.Add(100 * time.Millisecond)
 	pn := sendPacket(t, now, protocol.ECT0)
 	gomock.InOrder(
-		ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(true),
-		cong.EXPECT().OnECNCongestionEvent(pn),
+		ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(int64(1)),
+		cong.EXPECT().OnECNCongestionEvent(pn, int64(1), now.Add(100*time.Millisecond)),
 		cong.EXPECT().OnCongestionEvent(pns[1]),
 		ecnHandler.EXPECT().LostPacket(pns[1]),
 		cong.EXPECT().OnSpuriousLoss(pns[0]),
@@ -1662,10 +1662,10 @@ func TestSentPacketHandlerECN(t *testing.T) {
 	pns[0] = sendPacket(t, now, protocol.ECT1)
 	pns[1] = sendPacket(t, now, protocol.ECT1)
 	ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(packets []packetWithPacketNumber, _, _, _ int64) bool {
+		func(packets []packetWithPacketNumber, _, _, _ int64) int64 {
 			require.Len(t, packets, 1)
 			require.Equal(t, pns[1], packets[0].PacketNumber)
-			return false
+			return 0
 		},
 	)
 	now = now.Add(100 * time.Millisecond)
@@ -1684,8 +1684,8 @@ func TestSentPacketHandlerECN(t *testing.T) {
 	pns[0] = sendPacket(t, now, protocol.ECT1)
 
 	gomock.InOrder(
-		ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(true),
-		cong.EXPECT().OnECNCongestionEvent(pns[0]),
+		ecnHandler.EXPECT().HandleNewlyAcked(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(int64(3)),
+		cong.EXPECT().OnECNCongestionEvent(pns[0], int64(3), now.Add(100*time.Millisecond)),
 	)
 	_, err = sph.ReceivedAck(&wire.AckFrame{AckRanges: ackRanges(pns[0])}, protocol.Encryption1RTT, now.Add(100*time.Millisecond))
 	require.NoError(t, err)

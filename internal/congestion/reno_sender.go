@@ -65,22 +65,28 @@ type renoSender struct {
 
 	maxDatagramSize protocol.ByteCount
 
+	// nil unless the sender responds to ECN like Prague
+	prague *prague
+
 	lastState qlog.CongestionState
 	qlogger   qlogwriter.Recorder
 }
 
 var _ SendAlgorithm = &renoSender{}
 
-// NewRenoSender makes a new Reno sender
+// NewRenoSender makes a new Reno sender.
+// With prague, it responds to ECN like Prague, and to loss like Reno.
 func NewRenoSender(
 	rttStats *utils.RTTStats,
 	initialMaxDatagramSize protocol.ByteCount,
+	prague bool,
 	qlogger qlogwriter.Recorder,
 ) *renoSender {
 	return newRenoSender(
 		rttStats,
 		initialMaxDatagramSize,
 		initialCongestionWindow*initialMaxDatagramSize,
+		prague,
 		qlogger,
 	)
 }
@@ -89,6 +95,7 @@ func newRenoSender(
 	rttStats *utils.RTTStats,
 	initialMaxDatagramSize,
 	initialCongestionWindow protocol.ByteCount,
+	prague bool,
 	qlogger qlogwriter.Recorder,
 ) *renoSender {
 	c := &renoSender{
@@ -101,6 +108,9 @@ func newRenoSender(
 		pacer:                    newPacer(initialMaxDatagramSize),
 		qlogger:                  qlogger,
 		maxDatagramSize:          initialMaxDatagramSize,
+	}
+	if prague {
+		c.prague = newPrague(rttStats)
 	}
 	if c.qlogger != nil {
 		c.lastState = qlog.CongestionStateSlowStart
@@ -167,8 +177,11 @@ func (c *renoSender) MaybeExitSlowStart() {
 	}
 }
 
-func (c *renoSender) OnPacketAcked(pn protocol.PacketNumber, ackedBytes, priorInFlight protocol.ByteCount) {
+func (c *renoSender) OnPacketAcked(pn protocol.PacketNumber, ackedBytes, priorInFlight protocol.ByteCount, eventTime monotime.Time) {
 	c.largestAcked = max(pn, c.largestAcked)
+	if c.prague != nil {
+		ackedBytes = c.prague.OnPacketAcked(pn, ackedBytes, c.largestSent, eventTime)
+	}
 	if c.inRecovery() {
 		return
 	}
@@ -182,8 +195,24 @@ func (c *renoSender) OnCongestionEvent(pn protocol.PacketNumber) {
 	c.onCongestionEvent(pn, "packet_loss")
 }
 
-func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber) {
-	c.onCongestionEvent(largestAcked, "ecn_ce")
+func (c *renoSender) OnECNCongestionEvent(largestAcked protocol.PacketNumber, newECNCE int64, now monotime.Time) {
+	if c.prague == nil {
+		c.onCongestionEvent(largestAcked, "ecn_ce")
+		return
+	}
+
+	reduction := c.prague.OnCongestionMarks(newECNCE, now, c.inRecovery())
+	if reduction == 0 {
+		return
+	}
+	// A later spurious-loss report must not undo this reduction.
+	c.undoState.Reset()
+	c.congestionWindow = max(
+		protocol.ByteCount(float64(c.congestionWindow)*(1-reduction)),
+		c.minCongestionWindow(),
+	)
+	c.slowStartThreshold = c.congestionWindow
+	c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "ecn_ce")
 }
 
 func (c *renoSender) onCongestionEvent(pn protocol.PacketNumber, trigger string) {
@@ -269,8 +298,12 @@ func (c *renoSender) maybeIncreaseCwnd(ackedBytes, priorInFlight protocol.ByteCo
 	c.maybeQlogStateChange(qlog.CongestionStateCongestionAvoidance, "")
 	// Count bytes, since maxDatagramSize * ackedBytes / congestionWindow can truncate to 0.
 	c.bytesAcked += ackedBytes
-	if c.bytesAcked >= c.congestionWindow {
-		c.bytesAcked -= c.congestionWindow
+	bytesPerIncrease := c.congestionWindow
+	if c.prague != nil {
+		bytesPerIncrease = c.prague.BytesPerIncrease(c.congestionWindow)
+	}
+	if c.bytesAcked >= bytesPerIncrease {
+		c.bytesAcked -= bytesPerIncrease
 		c.congestionWindow += c.maxDatagramSize
 	}
 }
@@ -295,6 +328,14 @@ func (c *renoSender) bandwidthEstimate() bandwidth {
 }
 
 func (c *renoSender) pacingRate() bandwidth {
+	// Section 2.5.1 of draft-briscoe-iccrg-prague-congestion-control-04
+	if c.prague != nil {
+		if c.congestionWindow < c.slowStartThreshold/2 {
+			return 2 * c.bandwidthEstimate()
+		}
+		return c.bandwidthEstimate()
+	}
+
 	if c.inSlowStart() {
 		// Allow slow start to double the sending rate every RTT.
 		return 2 * c.bandwidthEstimate()

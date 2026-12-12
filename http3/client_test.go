@@ -690,11 +690,15 @@ func testClientConnGoAway(t *testing.T, withStream bool) {
 
 	cc := (&Transport{}).NewClientConn(clientConn)
 
-	var str *RequestStream
-	if withStream {
-		s, err := cc.OpenRequestStream(context.Background())
-		require.NoError(t, err)
-		str = s
+	str, err := cc.OpenRequestStream(context.Background())
+	require.NoError(t, err)
+	var requestDone time.Time
+	if !withStream {
+		// the request finished shortly before the GOAWAY
+		str.Close()
+		str.CancelRead(1337)
+		requestDone = time.Now()
+		time.Sleep(goAwayTimeout / 2)
 	}
 
 	// server sends control stream with SETTINGS and GOAWAY
@@ -705,7 +709,6 @@ func testClientConnGoAway(t *testing.T, withStream bool) {
 	require.NoError(t, err)
 	_, err = controlStr.Write(b)
 	require.NoError(t, err)
-	start := time.Now()
 
 	// the connection should be closed after the stream is closed
 	if withStream {
@@ -715,11 +718,11 @@ func testClientConnGoAway(t *testing.T, withStream bool) {
 		// GOAWAY allows the request that was already open to finish.
 		str.Close()
 		str.CancelRead(1337)
-		start = time.Now()
+		requestDone = time.Now()
 	}
 
 	<-serverConn.Context().Done()
-	require.Equal(t, goAwayTimeout, time.Since(start))
+	require.Equal(t, goAwayTimeout, time.Since(requestDone))
 	require.ErrorIs(t,
 		context.Cause(serverConn.Context()),
 		&quic.ApplicationError{Remote: true, ErrorCode: quic.ApplicationErrorCode(ErrCodeNoError)},
@@ -868,7 +871,13 @@ func TestClientConnGoAwayFailures(t *testing.T) {
 	t.Run("increased stream ID", func(t *testing.T) {
 		localConn, peerConn := newConnPair(t)
 
-		(&Transport{}).NewClientConn(localConn)
+		cc := (&Transport{}).NewClientConn(localConn)
+
+		// a request that just finished keeps the connection open after the first GOAWAY
+		str, err := cc.OpenRequestStream(context.Background())
+		require.NoError(t, err)
+		str.Close()
+		str.CancelRead(1337)
 
 		controlStr, err := peerConn.OpenUniStream()
 		require.NoError(t, err)

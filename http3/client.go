@@ -67,6 +67,7 @@ type ClientConn struct {
 
 	streamMx     sync.Mutex
 	maxStreamID  quic.StreamID // set once a GOAWAY frame is received
+	idleSince    time.Time     // when the last active stream finished
 	goAwayCtx    context.Context
 	goAwayCancel context.CancelFunc
 
@@ -212,12 +213,16 @@ func (c *ClientConn) handleControlStream(str *quic.ReceiveStream, fp *frameParse
 			c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeIDError), "")
 			return
 		}
+		first := c.maxStreamID == invalidStreamID
 		c.maxStreamID = goaway.StreamID
 		c.goAwayCancel()
 		c.streamMx.Unlock()
 
-		if !c.rawConn.HasActiveStreams() {
-			c.onStreamsEmpty()
+		// Only the first GOAWAY schedules the close. With active streams, onStreamsEmpty does.
+		if first && !c.rawConn.HasActiveStreams() {
+			c.streamMx.Lock()
+			c.closeAfterGoAwayTimeout()
+			c.streamMx.Unlock()
 		}
 	}
 }
@@ -226,12 +231,19 @@ func (c *ClientConn) onStreamsEmpty() {
 	c.streamMx.Lock()
 	defer c.streamMx.Unlock()
 
+	c.idleSince = time.Now()
 	// The server is performing a graceful shutdown.
 	if c.maxStreamID != invalidStreamID {
-		time.AfterFunc(goAwayTimeout, func() {
-			c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
-		})
+		c.closeAfterGoAwayTimeout()
 	}
+}
+
+// closeAfterGoAwayTimeout closes the connection goAwayTimeout after the last request finished.
+// It must be called with streamMx held.
+func (c *ClientConn) closeAfterGoAwayTimeout() {
+	time.AfterFunc(time.Until(c.idleSince.Add(goAwayTimeout)), func() {
+		c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
+	})
 }
 
 func (c *ClientConn) hasActiveStreams() bool {

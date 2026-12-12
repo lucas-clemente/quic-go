@@ -193,6 +193,8 @@ func (e transportError) String() string {
 		return "aead_limit_reached"
 	case qerr.NoViablePathError:
 		return "no_viable_path"
+	case qerr.VersionNegotiationErrorErrorCode:
+		return "version_negotiation_error"
 	default:
 		return ""
 	}

@@ -240,6 +240,7 @@ func TestTransportErrors(t *testing.T) {
 		{qerr.KeyUpdateError, "key_update_error"},
 		{qerr.AEADLimitReached, "aead_limit_reached"},
 		{qerr.NoViablePathError, "no_viable_path"},
+		{qerr.VersionNegotiationErrorErrorCode, "version_negotiation_error"},
 	}
 
 	for _, tt := range tests {

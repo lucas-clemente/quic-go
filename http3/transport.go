@@ -42,6 +42,7 @@ type clientConn interface {
 	RoundTrip(*http.Request) (*http.Response, error)
 	handleUnidirectionalStream(*quic.ReceiveStream)
 	hasActiveStreams() bool
+	shutdown()
 }
 
 type roundTripperWithCount struct {
@@ -51,12 +52,13 @@ type roundTripperWithCount struct {
 	conn       *quic.Conn
 	clientConn clientConn
 
+	// one reference held by the pool while the client is in it, and one per request using it
 	useCount atomic.Int64
 }
 
 // IsIdle reports whether no request is using the connection.
 func (r *roundTripperWithCount) IsIdle() bool {
-	if r.useCount.Load() > 0 {
+	if r.useCount.Load() > 1 {
 		return false
 	}
 	select {
@@ -64,6 +66,23 @@ func (r *roundTripperWithCount) IsIdle() bool {
 		return r.clientConn == nil || !r.clientConn.hasActiveStreams()
 	default:
 		return true
+	}
+}
+
+func (r *roundTripperWithCount) Acquire() {
+	r.useCount.Add(1)
+}
+
+// Release drops a reference.
+// Once the last one is dropped, the connection is closed when its requests are done.
+func (r *roundTripperWithCount) Release() {
+	if r.useCount.Add(-1) > 0 {
+		return
+	}
+	r.cancel()
+	<-r.dialing
+	if r.clientConn != nil {
+		r.clientConn.shutdown()
 	}
 }
 
@@ -238,7 +257,7 @@ func (t *Transport) doRoundTripOpt(req *http.Request, opt RoundTripOpt, isRetrie
 	if err != nil {
 		return nil, err
 	}
-	defer cl.useCount.Add(-1)
+	defer cl.Release()
 
 	select {
 	case <-cl.dialing:
@@ -331,6 +350,7 @@ func (t *Transport) getClient(ctx context.Context, hostname string, onlyCached b
 			dialing: make(chan struct{}),
 			cancel:  cancel,
 		}
+		cl.Acquire() // released by removeClient
 		go func() {
 			defer close(cl.dialing)
 			defer cancel()
@@ -357,7 +377,7 @@ func (t *Transport) getClient(ctx context.Context, hostname string, onlyCached b
 		}
 	default:
 	}
-	cl.useCount.Add(1)
+	cl.Acquire()
 	return cl, isReused, nil
 }
 
@@ -438,11 +458,12 @@ func (t *Transport) resolveUDPAddr(ctx context.Context, network, addr string) (*
 
 func (t *Transport) removeClient(hostname string) {
 	t.mutex.Lock()
-	defer t.mutex.Unlock()
-	if t.clients == nil {
-		return
-	}
+	cl, ok := t.clients[hostname]
 	delete(t.clients, hostname)
+	t.mutex.Unlock()
+	if ok {
+		cl.Release()
+	}
 }
 
 // NewClientConn creates a new HTTP/3 client connection on top of a QUIC connection.

@@ -193,3 +193,39 @@ func (c *MockClientConnhasActiveStreamsCall) DoAndReturn(f func() bool) *MockCli
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// shutdown mocks base method.
+func (m *MockClientConn) shutdown() {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "shutdown")
+}
+
+// shutdown indicates an expected call of shutdown.
+func (mr *MockClientConnMockRecorder) shutdown() *MockClientConnshutdownCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "shutdown", reflect.TypeOf((*MockClientConn)(nil).shutdown))
+	return &MockClientConnshutdownCall{Call: call}
+}
+
+// MockClientConnshutdownCall wrap *gomock.Call
+type MockClientConnshutdownCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockClientConnshutdownCall) Return() *MockClientConnshutdownCall {
+	c.Call = c.Call.Return()
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockClientConnshutdownCall) Do(f func()) *MockClientConnshutdownCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockClientConnshutdownCall) DoAndReturn(f func()) *MockClientConnshutdownCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}

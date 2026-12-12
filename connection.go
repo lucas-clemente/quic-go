@@ -355,10 +355,8 @@ var newConnection = func(
 		InitialSourceConnectionID: srcConnID,
 		RetrySourceConnectionID:   retrySrcConnID,
 		EnableResetStreamAt:       conf.EnableStreamResetPartialDelivery,
-		VersionInformation: wire.VersionInformation{
-			ChosenVersion:     s.version,
-			AvailableVersions: s.config.Versions,
-		},
+		ChosenVersion:             s.version,
+		AvailableVersions:         s.config.Versions,
 	}
 	if s.config.EnableDatagrams {
 		params.MaxDatagramFrameSize = wire.MaxDatagramSize
@@ -492,12 +490,9 @@ var newClientConnection = func(
 		ActiveConnectionIDLimit:   protocol.MaxActiveConnectionIDs,
 		InitialSourceConnectionID: srcConnID,
 		EnableResetStreamAt:       conf.EnableStreamResetPartialDelivery,
-		// We don't support compatible version negotiation (RFC 9368, Section 2.3),
-		// so the first flight is only compatible with its own version.
-		VersionInformation: wire.VersionInformation{
-			ChosenVersion:     s.version,
-			AvailableVersions: []protocol.Version{s.version},
-		},
+		ChosenVersion:             s.version,
+		// without compatible version negotiation (RFC 9368, Section 2.3), only our own version is compatible
+		AvailableVersions: []protocol.Version{s.version},
 	}
 	if s.config.EnableDatagrams {
 		params.MaxDatagramFrameSize = wire.MaxDatagramSize
@@ -2502,7 +2497,7 @@ func (c *Conn) handleTransportParameters(params *wire.TransportParameters) error
 			ErrorMessage: err.Error(),
 		}
 	}
-	if err := c.checkVersionInformation(params.VersionInformation); err != nil {
+	if err := c.checkVersionInformation(params); err != nil {
 		return &qerr.TransportError{
 			ErrorCode:    qerr.VersionNegotiationErrorErrorCode,
 			ErrorMessage: err.Error(),
@@ -2557,30 +2552,27 @@ func (c *Conn) checkTransportParameters(params *wire.TransportParameters) error 
 }
 
 // checkVersionInformation implements the downgrade prevention of RFC 9368, Section 4.
-func (c *Conn) checkVersionInformation(vi wire.VersionInformation) error {
-	if vi.ChosenVersion == 0 {
-		// RFC 9368, Section 4 requires the client to close the connection if it reacted to a
-		// Version Negotiation packet and the server didn't send version_information,
-		// unless it negotiated QUIC v1 (Section 8).
+func (c *Conn) checkVersionInformation(params *wire.TransportParameters) error {
+	if params.ChosenVersion == 0 {
+		// A client that reacted to a Version Negotiation packet must close the connection,
+		// unless it negotiated QUIC v1 (RFC 9368, Sections 4 and 8).
 		if c.perspective == protocol.PerspectiveClient && c.versionNegotiated && c.version != protocol.Version1 {
 			// TODO(#6451): return an error once quic-go servers without version_information are no longer deployed
 			return nil
 		}
 		return nil
 	}
-	if vi.ChosenVersion != c.version {
-		return fmt.Errorf("chosen version %s doesn't match the connection's version %s", vi.ChosenVersion, c.version)
+	if params.ChosenVersion != c.version {
+		return fmt.Errorf("chosen version %s doesn't match the connection's version %s", params.ChosenVersion, c.version)
 	}
 	if c.perspective == protocol.PerspectiveServer || !c.versionNegotiated {
 		return nil
 	}
-	// The client must have selected the same version from a Version Negotiation packet
-	// listing the server's Available Versions plus the Negotiated Version.
-	if len(vi.AvailableVersions) == 0 {
-		return errors.New("empty available versions after Version Negotiation")
-	}
-	if v, _ := protocol.ChooseSupportedVersion(c.config.Versions, append(slices.Clip(vi.AvailableVersions), c.version)); v != c.version {
-		return fmt.Errorf("version downgrade detected: would have selected %s, using %s", v, c.version)
+	// The server's Available Versions must not be empty, and the client must have selected the same
+	// version from a Version Negotiation packet listing them plus the Negotiated Version.
+	v, _ := protocol.ChooseSupportedVersion(c.config.Versions, append(slices.Clip(params.AvailableVersions), c.version))
+	if len(params.AvailableVersions) == 0 || v != c.version {
+		return fmt.Errorf("version downgrade detected (server's available versions: %s)", params.AvailableVersions)
 	}
 	return nil
 }

@@ -65,12 +65,6 @@ type PreferredAddress struct {
 	StatelessResetToken protocol.StatelessResetToken
 }
 
-// VersionInformation is the value of the version_information transport parameter (RFC 9368).
-type VersionInformation struct {
-	ChosenVersion     protocol.Version
-	AvailableVersions []protocol.Version
-}
-
 // TransportParameters are parameters sent to the peer during the handshake
 type TransportParameters struct {
 	InitialMaxStreamDataBidiLocal  protocol.ByteCount
@@ -102,7 +96,8 @@ type TransportParameters struct {
 	MaxDatagramFrameSize protocol.ByteCount // RFC 9221
 	EnableResetStreamAt  bool               // https://datatracker.ietf.org/doc/draft-ietf-quic-reliable-stream-reset/09/
 	MinAckDelay          *time.Duration
-	VersionInformation   VersionInformation // RFC 9368, ChosenVersion is 0 if not sent
+	ChosenVersion        protocol.Version   // RFC 9368 version_information, 0 if not sent
+	AvailableVersions    []protocol.Version // RFC 9368 version_information
 }
 
 // Unmarshal the transport parameters
@@ -307,28 +302,25 @@ func (p *TransportParameters) readVersionInformation(b []byte, sentBy protocol.P
 	if len(b) < 4 || len(b)%4 != 0 {
 		return fmt.Errorf("invalid length for version_information: %d", len(b))
 	}
-	vi := VersionInformation{ChosenVersion: protocol.Version(binary.BigEndian.Uint32(b))}
-	if vi.ChosenVersion == 0 {
+	p.ChosenVersion = protocol.Version(binary.BigEndian.Uint32(b))
+	if p.ChosenVersion == 0 {
 		return errors.New("version_information: chosen version is 0")
 	}
-	b = b[4:]
-	vi.AvailableVersions = make([]protocol.Version, 0, len(b)/4)
+	p.AvailableVersions = make([]protocol.Version, 0, len(b)/4-1)
 	var hasChosen bool
-	for len(b) > 0 {
-		v := protocol.Version(binary.BigEndian.Uint32(b))
+	for i := 4; i < len(b); i += 4 {
+		v := protocol.Version(binary.BigEndian.Uint32(b[i:]))
 		if v == 0 {
 			return errors.New("version_information: available version is 0")
 		}
-		if v == vi.ChosenVersion {
+		if v == p.ChosenVersion {
 			hasChosen = true
 		}
-		vi.AvailableVersions = append(vi.AvailableVersions, v)
-		b = b[4:]
+		p.AvailableVersions = append(p.AvailableVersions, v)
 	}
 	if sentBy == protocol.PerspectiveClient && !hasChosen {
-		return fmt.Errorf("version_information: chosen version %s not in available versions", vi.ChosenVersion)
+		return fmt.Errorf("version_information: chosen version %s not in available versions", p.ChosenVersion)
 	}
-	p.VersionInformation = vi
 	return nil
 }
 
@@ -506,11 +498,11 @@ func (p *TransportParameters) Marshal(pers protocol.Perspective) []byte {
 	if p.MinAckDelay != nil {
 		b = p.marshalVarintParam(b, minAckDelayParameterID, uint64(*p.MinAckDelay/time.Microsecond))
 	}
-	if p.VersionInformation.ChosenVersion != 0 {
+	if p.ChosenVersion != 0 {
 		b = quicvarint.Append(b, uint64(versionInformationParameterID))
-		b = quicvarint.Append(b, 4*uint64(1+len(p.VersionInformation.AvailableVersions)))
-		b = binary.BigEndian.AppendUint32(b, uint32(p.VersionInformation.ChosenVersion))
-		for _, v := range p.VersionInformation.AvailableVersions {
+		b = quicvarint.Append(b, 4*uint64(1+len(p.AvailableVersions)))
+		b = binary.BigEndian.AppendUint32(b, uint32(p.ChosenVersion))
+		for _, v := range p.AvailableVersions {
 			b = binary.BigEndian.AppendUint32(b, uint32(v))
 		}
 	}
@@ -645,9 +637,9 @@ func (p *TransportParameters) String() string {
 		logString += ", MinAckDelay: %s"
 		logParams = append(logParams, *p.MinAckDelay)
 	}
-	if p.VersionInformation.ChosenVersion != 0 {
+	if p.ChosenVersion != 0 {
 		logString += ", ChosenVersion: %s, AvailableVersions: %s"
-		logParams = append(logParams, p.VersionInformation.ChosenVersion, p.VersionInformation.AvailableVersions)
+		logParams = append(logParams, p.ChosenVersion, p.AvailableVersions)
 	}
 	logString += "}"
 	return fmt.Sprintf(logString, logParams...)

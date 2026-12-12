@@ -1406,10 +1406,7 @@ func TestConnectionVersionInformationServer(t *testing.T) {
 	tc := newServerTestConnection(t, nil, nil, false)
 	err := tc.conn.handleTransportParameters(&wire.TransportParameters{
 		InitialSourceConnectionID: protocol.ZeroLengthConnectionID,
-		VersionInformation: wire.VersionInformation{
-			ChosenVersion:     protocol.Version2,
-			AvailableVersions: []protocol.Version{protocol.Version2},
-		},
+		ChosenVersion:             protocol.Version2,
 	})
 	require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.VersionNegotiationErrorErrorCode})
 }
@@ -1417,78 +1414,30 @@ func TestConnectionVersionInformationServer(t *testing.T) {
 func TestConnectionVersionInformationClient(t *testing.T) {
 	v1 := protocol.Version1
 	v2 := protocol.Version2
-	for _, tt := range []struct {
-		name      string
-		versions  []protocol.Version // the client starts with the first one
-		version   protocol.Version
-		vi        wire.VersionInformation
-		expectErr bool
-	}{
-		{
-			name:     "chosen version mismatch",
-			versions: []protocol.Version{v1, v2},
-			version:  v1,
-			vi: wire.VersionInformation{
-				ChosenVersion:     v2,
-				AvailableVersions: []protocol.Version{v1, v2},
+	// the client offered v1 and switched to v2 after Version Negotiation
+	handle := func(chosen protocol.Version, available ...protocol.Version) error {
+		tc := newClientTestConnection(t,
+			nil,
+			&Config{Versions: []Version{v1, v2}, DisablePathMTUDiscovery: true},
+			false,
+			func(c *Conn) {
+				c.version = v2
+				c.versionNegotiated = true
 			},
-			expectErr: true,
-		},
-		{
-			// older quic-go servers don't send version_information
-			name:     "missing after Version Negotiation",
-			versions: []protocol.Version{v1, v2},
-			version:  v2,
-		},
-		{
-			name:      "no available versions",
-			versions:  []protocol.Version{v2, v1},
-			version:   v1,
-			vi:        wire.VersionInformation{ChosenVersion: v1},
-			expectErr: true,
-		},
-		{
-			name:     "downgrade",
-			versions: []protocol.Version{v2, v1},
-			version:  v1,
-			vi: wire.VersionInformation{
-				ChosenVersion:     v1,
-				AvailableVersions: []protocol.Version{v1, v2},
-			},
-			expectErr: true,
-		},
-		{
-			name:     "valid after Version Negotiation",
-			versions: []protocol.Version{v2, v1},
-			version:  v1,
-			vi: wire.VersionInformation{
-				ChosenVersion:     v1,
-				AvailableVersions: []protocol.Version{v1},
-			},
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			tc := newClientTestConnection(t,
-				nil,
-				&Config{Versions: tt.versions, DisablePathMTUDiscovery: true},
-				false,
-				func(c *Conn) {
-					c.version = tt.version
-					c.versionNegotiated = tt.version != tt.versions[0]
-				},
-			)
-			err := tc.conn.handleTransportParameters(&wire.TransportParameters{
-				InitialSourceConnectionID:       tc.destConnID,
-				OriginalDestinationConnectionID: tc.destConnID,
-				VersionInformation:              tt.vi,
-			})
-			if tt.expectErr {
-				require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.VersionNegotiationErrorErrorCode})
-			} else {
-				require.NoError(t, err)
-			}
+		)
+		return tc.conn.handleTransportParameters(&wire.TransportParameters{
+			InitialSourceConnectionID:       tc.destConnID,
+			OriginalDestinationConnectionID: tc.destConnID,
+			ChosenVersion:                   chosen,
+			AvailableVersions:               available,
 		})
 	}
+	require.NoError(t, handle(0)) // older quic-go servers don't send version_information
+	require.NoError(t, handle(v2, v2))
+	vnErr := &qerr.TransportError{ErrorCode: qerr.VersionNegotiationErrorErrorCode}
+	require.ErrorIs(t, handle(v1, v2), vnErr)     // chosen version mismatch
+	require.ErrorIs(t, handle(v2), vnErr)         // no available versions
+	require.ErrorIs(t, handle(v2, v1, v2), vnErr) // downgrade: the client would have selected v1
 }
 
 func TestConnectionHandshakeServer(t *testing.T) {

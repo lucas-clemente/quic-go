@@ -313,15 +313,19 @@ func (p *TransportParameters) readVersionInformation(b []byte, sentBy protocol.P
 	}
 	b = b[4:]
 	vi.AvailableVersions = make([]protocol.Version, 0, len(b)/4)
+	var hasChosen bool
 	for len(b) > 0 {
 		v := protocol.Version(binary.BigEndian.Uint32(b))
 		if v == 0 {
 			return errors.New("version_information: available version is 0")
 		}
+		if v == vi.ChosenVersion {
+			hasChosen = true
+		}
 		vi.AvailableVersions = append(vi.AvailableVersions, v)
 		b = b[4:]
 	}
-	if sentBy == protocol.PerspectiveClient && !slices.Contains(vi.AvailableVersions, vi.ChosenVersion) {
+	if sentBy == protocol.PerspectiveClient && !hasChosen {
 		return fmt.Errorf("version_information: chosen version %s not in available versions", vi.ChosenVersion)
 	}
 	p.VersionInformation = vi

@@ -54,7 +54,10 @@ func TestTransportParametersStringRepresentation(t *testing.T) {
 		MaxDatagramFrameSize:            876,
 		EnableResetStreamAt:             true,
 		MinAckDelay:                     &minAckDelay,
-		VersionInformation:              &VersionInformation{ChosenVersion: protocol.Version1, AvailableVersions: []protocol.Version{protocol.Version1, protocol.Version2}},
+		VersionInformation: &VersionInformation{
+			ChosenVersion:     protocol.Version1,
+			AvailableVersions: []protocol.Version{protocol.Version1, protocol.Version2},
+		},
 	}
 	expected := "&wire.TransportParameters{OriginalDestinationConnectionID: deadbeef, InitialSourceConnectionID: decafbad, RetrySourceConnectionID: deadc0de, InitialMaxStreamDataBidiLocal: 1234, InitialMaxStreamDataBidiRemote: 2345, InitialMaxStreamDataUni: 3456, InitialMaxData: 4567, MaxBidiStreamNum: 1337, MaxUniStreamNum: 7331, MaxIdleTimeout: 42s, AckDelayExponent: 14, MaxAckDelay: 37ms, ActiveConnectionIDLimit: 123, StatelessResetToken: 0x112233445566778899aabbccddeeff00, MaxDatagramFrameSize: 876, EnableResetStreamAt: true, MinAckDelay: 42ms, ChosenVersion: v1, AvailableVersions: [v1 v2]}"
 	require.Equal(t, expected, p.String())
@@ -105,7 +108,10 @@ func TestMarshalAndUnmarshalTransportParameters(t *testing.T) {
 		MaxDatagramFrameSize:            protocol.ByteCount(getRandomValue()),
 		EnableResetStreamAt:             getRandomValue()%2 == 0,
 		MinAckDelay:                     &minAckDelay,
-		VersionInformation:              &VersionInformation{ChosenVersion: protocol.Version2, AvailableVersions: []protocol.Version{protocol.Version1}},
+		VersionInformation: &VersionInformation{
+			ChosenVersion:     protocol.Version2,
+			AvailableVersions: []protocol.Version{protocol.Version1},
+		},
 	}
 	data := params.Marshal(protocol.PerspectiveServer)
 
@@ -469,20 +475,35 @@ func TestTransportParameterErrors(t *testing.T) {
 			expectedErrMsg: "invalid length for version_information: 6",
 		},
 		{
-			name:           "version_information with chosen version 0",
-			params:         &TransportParameters{ActiveConnectionIDLimit: 2, VersionInformation: &VersionInformation{AvailableVersions: []protocol.Version{protocol.Version1}}},
+			name: "version_information with chosen version 0",
+			params: &TransportParameters{
+				ActiveConnectionIDLimit: 2,
+				VersionInformation:      &VersionInformation{AvailableVersions: []protocol.Version{protocol.Version1}},
+			},
 			perspective:    protocol.PerspectiveServer,
 			expectedErrMsg: "version_information: chosen version is 0",
 		},
 		{
-			name:           "version_information with available version 0",
-			params:         &TransportParameters{ActiveConnectionIDLimit: 2, VersionInformation: &VersionInformation{ChosenVersion: protocol.Version1, AvailableVersions: []protocol.Version{protocol.Version1, 0}}},
+			name: "version_information with available version 0",
+			params: &TransportParameters{
+				ActiveConnectionIDLimit: 2,
+				VersionInformation: &VersionInformation{
+					ChosenVersion:     protocol.Version1,
+					AvailableVersions: []protocol.Version{protocol.Version1, 0},
+				},
+			},
 			perspective:    protocol.PerspectiveServer,
 			expectedErrMsg: "version_information: available version is 0",
 		},
 		{
-			name:           "client's chosen version not in available versions",
-			params:         &TransportParameters{ActiveConnectionIDLimit: 2, VersionInformation: &VersionInformation{ChosenVersion: protocol.Version1, AvailableVersions: []protocol.Version{protocol.Version2}}},
+			name: "client's chosen version not in available versions",
+			params: &TransportParameters{
+				ActiveConnectionIDLimit: 2,
+				VersionInformation: &VersionInformation{
+					ChosenVersion:     protocol.Version1,
+					AvailableVersions: []protocol.Version{protocol.Version2},
+				},
+			},
 			perspective:    protocol.PerspectiveClient,
 			expectedErrMsg: "version_information: chosen version v1 not in available versions",
 		},
@@ -1088,7 +1109,10 @@ func FuzzTransportParameters(f *testing.F) {
 			EnableResetStreamAt:     true,
 			RetrySourceConnectionID: rcid,
 			MinAckDelay:             &minAckDelay,
-			VersionInformation:      &VersionInformation{ChosenVersion: protocol.Version1, AvailableVersions: []protocol.Version{protocol.Version1}},
+			VersionInformation: &VersionInformation{
+				ChosenVersion:     protocol.Version1,
+				AvailableVersions: []protocol.Version{protocol.Version1},
+			},
 		}).Marshal(protocol.PerspectiveClient), savedParams},
 		// session ticket
 		{savedParams, savedParams},

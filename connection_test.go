@@ -1406,7 +1406,10 @@ func TestConnectionVersionInformationServer(t *testing.T) {
 	tc := newServerTestConnection(t, nil, nil, false)
 	err := tc.conn.handleTransportParameters(&wire.TransportParameters{
 		InitialSourceConnectionID: protocol.ZeroLengthConnectionID,
-		VersionInformation:        &wire.VersionInformation{ChosenVersion: protocol.Version2, AvailableVersions: []protocol.Version{protocol.Version2}},
+		VersionInformation: &wire.VersionInformation{
+			ChosenVersion:     protocol.Version2,
+			AvailableVersions: []protocol.Version{protocol.Version2},
+		},
 	})
 	require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.VersionNegotiationErrorErrorCode})
 }
@@ -1421,18 +1424,59 @@ func TestConnectionVersionInformationClient(t *testing.T) {
 		vi        *wire.VersionInformation
 		expectErr bool
 	}{
-		{"chosen version mismatch", []protocol.Version{v1, v2}, v1, &wire.VersionInformation{ChosenVersion: v2, AvailableVersions: []protocol.Version{v1, v2}}, true},
-		// older quic-go servers don't send version_information
-		{"missing after Version Negotiation", []protocol.Version{v1, v2}, v2, nil, false},
-		{"no available versions", []protocol.Version{v2, v1}, v1, &wire.VersionInformation{ChosenVersion: v1}, true},
-		{"downgrade", []protocol.Version{v2, v1}, v1, &wire.VersionInformation{ChosenVersion: v1, AvailableVersions: []protocol.Version{v1, v2}}, true},
-		{"valid after Version Negotiation", []protocol.Version{v2, v1}, v1, &wire.VersionInformation{ChosenVersion: v1, AvailableVersions: []protocol.Version{v1}}, false},
+		{
+			name:     "chosen version mismatch",
+			versions: []protocol.Version{v1, v2},
+			version:  v1,
+			vi: &wire.VersionInformation{
+				ChosenVersion:     v2,
+				AvailableVersions: []protocol.Version{v1, v2},
+			},
+			expectErr: true,
+		},
+		{
+			// older quic-go servers don't send version_information
+			name:     "missing after Version Negotiation",
+			versions: []protocol.Version{v1, v2},
+			version:  v2,
+		},
+		{
+			name:      "no available versions",
+			versions:  []protocol.Version{v2, v1},
+			version:   v1,
+			vi:        &wire.VersionInformation{ChosenVersion: v1},
+			expectErr: true,
+		},
+		{
+			name:     "downgrade",
+			versions: []protocol.Version{v2, v1},
+			version:  v1,
+			vi: &wire.VersionInformation{
+				ChosenVersion:     v1,
+				AvailableVersions: []protocol.Version{v1, v2},
+			},
+			expectErr: true,
+		},
+		{
+			name:     "valid after Version Negotiation",
+			versions: []protocol.Version{v2, v1},
+			version:  v1,
+			vi: &wire.VersionInformation{
+				ChosenVersion:     v1,
+				AvailableVersions: []protocol.Version{v1},
+			},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			tc := newClientTestConnection(t, nil, &Config{Versions: tt.versions, DisablePathMTUDiscovery: true}, false, func(c *Conn) {
-				c.version = tt.version
-				c.versionNegotiated = tt.version != tt.versions[0]
-			})
+			tc := newClientTestConnection(t,
+				nil,
+				&Config{Versions: tt.versions, DisablePathMTUDiscovery: true},
+				false,
+				func(c *Conn) {
+					c.version = tt.version
+					c.versionNegotiated = tt.version != tt.versions[0]
+				},
+			)
 			err := tc.conn.handleTransportParameters(&wire.TransportParameters{
 				InitialSourceConnectionID:       tc.destConnID,
 				OriginalDestinationConnectionID: tc.destConnID,

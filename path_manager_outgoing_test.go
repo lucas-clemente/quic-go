@@ -22,7 +22,7 @@ func TestPathManagerOutgoingPathProbing(t *testing.T) {
 			func() {},
 		)
 
-		_, _, _, ok := pm.NextPathToProbe()
+		_, _, _, _, ok := pm.NextPathToProbe()
 		require.False(t, ok)
 
 		tr1 := &Transport{}
@@ -40,16 +40,26 @@ func TestPathManagerOutgoingPathProbing(t *testing.T) {
 		tr, ok := pm.Transport(p.id)
 		require.True(t, ok)
 		require.Same(t, tr1, tr)
-		connID, f, tr, ok := pm.NextPathToProbe()
+		connID, f, tr, startsValidation, ok := pm.NextPathToProbe()
 		require.True(t, ok)
+		require.True(t, startsValidation)
 		require.Same(t, tr1, tr)
 		require.Equal(t, protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}), connID)
 		require.IsType(t, &wire.PathChallengeFrame{}, f.Frame)
 		pc := f.Frame.(*wire.PathChallengeFrame)
 		require.Equal(t, p.id, enabledID)
 
-		_, _, _, ok = pm.NextPathToProbe()
+		_, _, _, _, ok = pm.NextPathToProbe()
 		require.False(t, ok)
+
+		// a retransmission doesn't start a new validation
+		time.Sleep(time.Second)
+		synctest.Wait()
+		_, _, _, startsValidation, ok = pm.NextPathToProbe()
+		require.True(t, ok)
+		require.False(t, startsValidation)
+		time.Sleep(2 * time.Second) // queue another retransmission
+		synctest.Wait()
 
 		select {
 		case <-errChan:
@@ -80,7 +90,9 @@ func TestPathManagerOutgoingPathProbing(t *testing.T) {
 		}
 
 		// ... only receiving the corresponding PATH_RESPONSE does
-		pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: pc.Data})
+		validatedTr, validated := pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: pc.Data})
+		require.True(t, validated)
+		require.Same(t, tr1, validatedTr)
 
 		synctest.Wait()
 
@@ -90,15 +102,21 @@ func TestPathManagerOutgoingPathProbing(t *testing.T) {
 		default:
 			t.Fatal("timeout")
 		}
+		// the retransmission queued before validation doesn't start a new validation
+		_, _, _, startsValidation, ok = pm.NextPathToProbe()
+		require.True(t, ok)
+		require.False(t, startsValidation)
 
 		// receiving it multiple times is ok
-		pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: pc.Data})
+		_, validated = pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: pc.Data})
+		require.False(t, validated)
 
 		// probing the path again requires a PATH_RESPONSE for the new PATH_CHALLENGE
 		go func() { errChan <- p.Probe(context.Background()) }()
 		synctest.Wait()
-		_, f, _, ok = pm.NextPathToProbe()
+		_, f, _, startsValidation, ok = pm.NextPathToProbe()
 		require.True(t, ok)
+		require.True(t, startsValidation)
 		pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: pc.Data})
 		synctest.Wait()
 		select {
@@ -143,7 +161,7 @@ func TestPathManagerOutgoingRetransmissions(t *testing.T) {
 			func() { scheduledSending <- struct{}{} },
 		)
 
-		_, _, _, ok := pm.NextPathToProbe()
+		_, _, _, _, ok := pm.NextPathToProbe()
 		require.False(t, ok)
 
 		tr1 := &Transport{}
@@ -160,7 +178,7 @@ func TestPathManagerOutgoingRetransmissions(t *testing.T) {
 				case <-done:
 					return
 				}
-				_, f, _, ok := pm.NextPathToProbe()
+				_, f, _, _, ok := pm.NextPathToProbe()
 				if !ok {
 					// should never happen
 					pathChallengeChan <- [8]byte{}
@@ -274,7 +292,7 @@ func TestPathManagerOutgoingAbandonPath(t *testing.T) {
 		// closing the path multiple times is ok
 		require.NoError(t, p1.Close())
 		require.NoError(t, p1.Close())
-		_, _, _, ok := pm.NextPathToProbe()
+		_, _, _, _, ok := pm.NextPathToProbe()
 		require.False(t, ok)
 
 		synctest.Wait()
@@ -293,7 +311,7 @@ func TestPathManagerOutgoingAbandonPath(t *testing.T) {
 		// wait for the path to be queued for probing
 		synctest.Wait()
 
-		connID, f, _, ok := pm.NextPathToProbe()
+		connID, f, _, _, ok := pm.NextPathToProbe()
 		require.True(t, ok)
 		require.Equal(t, protocol.ParseConnectionID([]byte{1, 2, 3, 4, 5, 6, 7, 8}), connID)
 
@@ -302,7 +320,7 @@ func TestPathManagerOutgoingAbandonPath(t *testing.T) {
 		_, ok = pm.Transport(p2.id)
 		require.False(t, ok)
 		pm.HandlePathResponseFrame(&wire.PathResponseFrame{Data: f.Frame.(*wire.PathChallengeFrame).Data})
-		_, _, _, ok = pm.NextPathToProbe()
+		_, _, _, _, ok = pm.NextPathToProbe()
 		require.False(t, ok)
 		// it's not possible to switch to an abandoned path
 		require.ErrorIs(t, p2.Switch(), ErrPathClosed)
@@ -337,7 +355,7 @@ func TestPathManagerOutgoingAbandonValidatedPath(t *testing.T) {
 		go func() { errChan <- p.Probe(context.Background()) }()
 		synctest.Wait()
 
-		_, f, _, ok := pm.NextPathToProbe()
+		_, f, _, _, ok := pm.NextPathToProbe()
 		require.True(t, ok)
 
 		// Validate the path before abandoning it. This is the ordering an

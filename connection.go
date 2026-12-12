@@ -88,6 +88,9 @@ var _ packetHandler = &pathReceiver{}
 
 func (r *pathReceiver) handlePacket(p receivedPacket) { r.queuePacket(p, r) }
 
+// TupleID returns the qlog TupleID of the Transport.
+func (r *pathReceiver) TupleID() string { return strconv.FormatInt(int64(r.id), 10) }
+
 type connRunner interface {
 	Add(protocol.ConnectionID, packetHandler) bool
 	Remove(protocol.ConnectionID)
@@ -921,7 +924,7 @@ func (c *Conn) switchToNewPath(tr *Transport, now monotime.Time) {
 	if h, ok := c.connIDGenerator.Handler((*packetHandlerMap)(tr)); ok {
 		if prev := c.receivedPackets.SwapActive(h); prev != h && c.qlogger != nil {
 			// from now on, the old path needs to be logged with its own TupleID
-			c.qlogger.RecordEvent(tupleAssignedEvent(strconv.FormatInt(int64(prev.id), 10), c.conn.LocalAddr(), c.conn.RemoteAddr()))
+			c.qlogger.RecordEvent(tupleAssignedEvent(prev.TupleID(), c.conn.LocalAddr(), c.conn.RemoteAddr()))
 			c.qlogger.RecordEvent(tupleAssignedEvent("", tr.Conn.LocalAddr(), c.conn.RemoteAddr()))
 		}
 	}
@@ -1255,6 +1258,7 @@ func (c *Conn) handleShortHeaderPacket(
 				c.connIDManager.GetConnIDForPath,
 				c.connIDManager.RetireConnIDForPath,
 				c.logger,
+				c.qlogger,
 			)
 		}
 		if id, isNew, ok := c.pathManager.GetOrCreatePath(p.remoteAddr, p.rcvTime); ok {
@@ -2197,7 +2201,10 @@ func (c *Conn) handlePathResponseFrameClient(f *wire.PathResponseFrame) error {
 			ErrorMessage: "unexpected PATH_RESPONSE frame",
 		}
 	}
-	pm.HandlePathResponseFrame(f)
+	if tr, ok := pm.HandlePathResponseFrame(f); ok && c.qlogger != nil {
+		h, _ := c.connIDGenerator.Handler((*packetHandlerMap)(tr))
+		c.qlogger.RecordEvent(qlog.TupleValidationUpdated{State: qlog.TupleValidationStateSucceeded, Tuple: h.TupleID()})
+	}
 	return nil
 }
 
@@ -2618,7 +2625,7 @@ func (c *Conn) triggerSending(now monotime.Time) error {
 func (c *Conn) sendPackets(now monotime.Time) error {
 	if c.perspective == protocol.PerspectiveClient && c.handshakeConfirmed {
 		if pm := c.pathManagerOutgoing.Load(); pm != nil {
-			connID, frame, tr, ok := pm.NextPathToProbe()
+			connID, frame, tr, startsValidation, ok := pm.NextPathToProbe()
 			if ok {
 				probe, buf, err := c.packer.PackPathProbePacket(connID, []ackhandler.Frame{frame}, c.version)
 				if err != nil {
@@ -2626,7 +2633,11 @@ func (c *Conn) sendPackets(now monotime.Time) error {
 				}
 				c.logger.Debugf("sending path probe packet from %s", c.conn.LocalAddr())
 				h, _ := c.connIDGenerator.Handler((*packetHandlerMap)(tr))
-				c.logShortHeaderPacketWithDatagramPayloadChecksum(probe, protocol.ECNNon, buf.Len(), false, 0, strconv.FormatInt(int64(h.id), 10))
+				tuple := h.TupleID()
+				if startsValidation && c.qlogger != nil {
+					c.qlogger.RecordEvent(qlog.TupleValidationUpdated{State: qlog.TupleValidationStateStarted, Tuple: tuple})
+				}
+				c.logShortHeaderPacketWithDatagramPayloadChecksum(probe, protocol.ECNNon, buf.Len(), false, 0, tuple)
 				c.registerPackedShortHeaderPacket(probe, protocol.ECNNon, now)
 				tr.WriteTo(buf.Data, c.conn.RemoteAddr())
 				// There's (likely) more data to send. Loop around again.
@@ -3292,7 +3303,7 @@ func (c *Conn) AddPath(t *Transport) (*Path, error) {
 		func(id pathID) {
 			r := &pathReceiver{Conn: c, id: id}
 			if c.connIDGenerator.AddConnRunner((*packetHandlerMap)(t), r) && c.qlogger != nil {
-				c.qlogger.RecordEvent(tupleAssignedEvent(strconv.FormatInt(int64(id), 10), t.Conn.LocalAddr(), c.conn.RemoteAddr()))
+				c.qlogger.RecordEvent(tupleAssignedEvent(r.TupleID(), t.Conn.LocalAddr(), c.conn.RemoteAddr()))
 			}
 		},
 	), nil

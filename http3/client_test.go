@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quic-go/qpack"
@@ -675,17 +676,17 @@ func TestClientRequestCancellation(t *testing.T) {
 
 func TestClientConnGoAway(t *testing.T) {
 	t.Run("no active streams", func(t *testing.T) {
-		testClientConnGoAway(t, false)
+		synctest.Test(t, func(t *testing.T) { testClientConnGoAway(t, false) })
 	})
 
 	t.Run("active stream", func(t *testing.T) {
-		testClientConnGoAway(t, true)
+		synctest.Test(t, func(t *testing.T) { testClientConnGoAway(t, true) })
 	})
 }
 
 func testClientConnGoAway(t *testing.T, withStream bool) {
 	var clientEventRecorder events.Recorder
-	clientConn, serverConn := newConnPair(t, withClientRecorder(&clientEventRecorder))
+	clientConn, serverConn := newConnPair(t, withSimnet(), withClientRecorder(&clientEventRecorder))
 
 	cc := (&Transport{}).NewClientConn(clientConn)
 
@@ -704,29 +705,25 @@ func testClientConnGoAway(t *testing.T, withStream bool) {
 	require.NoError(t, err)
 	_, err = controlStr.Write(b)
 	require.NoError(t, err)
+	start := time.Now()
 
 	// the connection should be closed after the stream is closed
 	if withStream {
-		select {
-		case <-serverConn.Context().Done():
-			t.Fatal("connection closed")
-		case <-time.After(scaleDuration(10 * time.Millisecond)):
-		}
+		time.Sleep(2 * goAwayTimeout)
+		require.NoError(t, serverConn.Context().Err())
 
 		// GOAWAY allows the request that was already open to finish.
 		str.Close()
 		str.CancelRead(1337)
+		start = time.Now()
 	}
 
-	select {
-	case <-serverConn.Context().Done():
-		require.ErrorIs(t,
-			context.Cause(serverConn.Context()),
-			&quic.ApplicationError{Remote: true, ErrorCode: quic.ApplicationErrorCode(ErrCodeNoError)},
-		)
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for close")
-	}
+	<-serverConn.Context().Done()
+	require.Equal(t, goAwayTimeout, time.Since(start))
+	require.ErrorIs(t,
+		context.Cause(serverConn.Context()),
+		&quic.ApplicationError{Remote: true, ErrorCode: quic.ApplicationErrorCode(ErrCodeNoError)},
+	)
 
 	expectedLen, expectedPayloadLen := expectedFrameLength(t, &goAwayFrame{StreamID: 8})
 	require.Equal(t,
@@ -871,11 +868,7 @@ func TestClientConnGoAwayFailures(t *testing.T) {
 	t.Run("increased stream ID", func(t *testing.T) {
 		localConn, peerConn := newConnPair(t)
 
-		cc := (&Transport{}).NewClientConn(localConn)
-
-		// need an active stream so the connection doesn't close after the first GOAWAY
-		_, err := cc.OpenRequestStream(context.Background())
-		require.NoError(t, err)
+		(&Transport{}).NewClientConn(localConn)
 
 		controlStr, err := peerConn.OpenUniStream()
 		require.NoError(t, err)

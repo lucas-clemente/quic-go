@@ -25,6 +25,7 @@ import (
 	"github.com/quic-go/quic-go/http3/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
 	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/quic-go/quic-go/testutils/simnet"
 
 	"github.com/stretchr/testify/require"
 )
@@ -52,6 +53,12 @@ func scaleDuration(t time.Duration) time.Duration {
 }
 
 var tlsConfig, tlsClientConfig *tls.Config
+
+// a long validity period covers the synthetic clock used in synctest
+var (
+	certNotBefore = time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC)
+	certNotAfter  = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+)
 
 func init() {
 	ca, caPrivateKey, err := generateCA()
@@ -83,8 +90,8 @@ func generateCA() (*x509.Certificate, crypto.PrivateKey, error) {
 	certTempl := &x509.Certificate{
 		SerialNumber:          big.NewInt(2019),
 		Subject:               pkix.Name{},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(24 * time.Hour),
+		NotBefore:             certNotBefore,
+		NotAfter:              certNotAfter,
 		IsCA:                  true,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
@@ -110,8 +117,8 @@ func generateLeafCert(ca *x509.Certificate, caPriv crypto.PrivateKey) (*x509.Cer
 		SerialNumber: big.NewInt(1),
 		DNSNames:     []string{"localhost"},
 		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(24 * time.Hour),
+		NotBefore:    certNotBefore,
+		NotAfter:     certNotAfter,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 	}
@@ -146,6 +153,7 @@ type connPairOpts struct {
 	serverRecorder        qlogwriter.Recorder
 	serverBidiStreamLimit int64
 	enableDatagrams       bool
+	simnet                bool
 }
 
 type connPairOpt func(*connPairOpts)
@@ -166,6 +174,11 @@ func withServerBidiStreamLimit(limit int64) connPairOpt {
 	return func(o *connPairOpts) { o.serverBidiStreamLimit = limit }
 }
 
+// withSimnet connects the pair over a simulated network, for use in a synctest bubble.
+func withSimnet() connPairOpt {
+	return func(o *connPairOpts) { o.simnet = true }
+}
+
 func newConnPair(t *testing.T, opts ...connPairOpt) (client, server *quic.Conn) {
 	t.Helper()
 
@@ -174,8 +187,23 @@ func newConnPair(t *testing.T, opts ...connPairOpt) (client, server *quic.Conn) 
 		opt(&o)
 	}
 
+	var clientPacketConn, serverPacketConn net.PacketConn
+	if o.simnet {
+		n := &simnet.Simnet{Router: &simnet.PerfectRouter{}}
+		clientPacketConn = n.NewEndpoint(&net.UDPAddr{IP: net.IPv4(1, 0, 0, 1), Port: 9001}, simnet.NodeBiDiLinkSettings{})
+		serverPacketConn = n.NewEndpoint(&net.UDPAddr{IP: net.IPv4(1, 0, 0, 2), Port: 9002}, simnet.NodeBiDiLinkSettings{})
+		t.Cleanup(func() {
+			clientPacketConn.Close()
+			serverPacketConn.Close()
+			n.Close()
+		})
+	} else {
+		clientPacketConn = newUDPConnLocalhost(t)
+		serverPacketConn = newUDPConnLocalhost(t)
+	}
+
 	ln, err := quic.ListenEarly(
-		newUDPConnLocalhost(t),
+		serverPacketConn,
 		getTLSConfig(),
 		&quic.Config{
 			InitialStreamReceiveWindow:     maxByteCount,
@@ -193,7 +221,7 @@ func newConnPair(t *testing.T, opts ...connPairOpt) (client, server *quic.Conn) 
 	defer cancel()
 	cl, err := quic.DialEarly(
 		ctx,
-		newUDPConnLocalhost(t),
+		clientPacketConn,
 		ln.Addr(),
 		getTLSClientConfig(),
 		&quic.Config{

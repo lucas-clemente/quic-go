@@ -117,14 +117,14 @@ func TestGracefulShutdownShortRequest(t *testing.T) {
 			t.Fatal("timeout")
 		}
 
-		// now that the stream count dropped to 0, the client should close the connection
+		// now that the stream count dropped to 0, the client should close the connection after a short timeout
 		select {
 		case <-conn.Context().Done():
 			var appErr *quic.ApplicationError
 			require.ErrorAs(t, context.Cause(conn.Context()), &appErr)
 			assert.False(t, appErr.Remote)
 			assert.Equal(t, quic.ApplicationErrorCode(http3.ErrCodeNoError), appErr.ErrorCode)
-		case <-time.After(time.Second):
+		case <-time.After(2 * time.Second):
 			t.Fatal("timeout")
 		}
 
@@ -180,14 +180,14 @@ func TestGracefulShutdownIdleConnection(t *testing.T) {
 		shutdownChan := make(chan error, 1)
 		go func() { shutdownChan <- server.Shutdown(context.Background()) }()
 
-		// since the connection is idle, the client should close it immediately
+		// since the connection is idle, the client should close it after a short timeout
 		select {
 		case <-conn.Context().Done():
 			var appErr *quic.ApplicationError
 			require.ErrorAs(t, context.Cause(conn.Context()), &appErr)
 			assert.False(t, appErr.Remote)
 			assert.Equal(t, quic.ApplicationErrorCode(http3.ErrCodeNoError), appErr.ErrorCode)
-		case <-time.After(time.Second):
+		case <-time.After(2 * time.Second):
 			t.Fatal("timeout")
 		}
 

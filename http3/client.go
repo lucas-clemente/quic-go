@@ -31,6 +31,10 @@ const (
 	defaultMaxResponseHeaderBytes = 10 * 1 << 20 // 10 MB
 )
 
+// After receiving a GOAWAY, the connection is closed this long after the last request finished.
+// Closing it right away could discard stream data that the QUIC stack hasn't delivered yet.
+const goAwayTimeout = time.Second
+
 var errGoAway = errors.New("connection in graceful shutdown")
 
 type errConnUnusable struct{ e error }
@@ -212,11 +216,8 @@ func (c *ClientConn) handleControlStream(str *quic.ReceiveStream, fp *frameParse
 		c.goAwayCancel()
 		c.streamMx.Unlock()
 
-		hasActiveStreams := c.rawConn.HasActiveStreams()
-		// immediately close the connection if there are currently no active requests
-		if !hasActiveStreams {
-			c.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
-			return
+		if !c.rawConn.HasActiveStreams() {
+			c.onStreamsEmpty()
 		}
 	}
 }
@@ -227,7 +228,9 @@ func (c *ClientConn) onStreamsEmpty() {
 
 	// The server is performing a graceful shutdown.
 	if c.maxStreamID != invalidStreamID {
-		c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
+		time.AfterFunc(goAwayTimeout, func() {
+			c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
+		})
 	}
 }
 

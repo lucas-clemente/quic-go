@@ -54,30 +54,34 @@ func newStateTrackingStream(s *quic.Stream, clearer streamClearer, sendDatagram 
 
 func (s *stateTrackingStream) closeSend() {
 	s.mx.Lock()
-	defer s.mx.Unlock()
-
 	// clear the stream the first time both the send
 	// and receive are finished
+	var done bool
 	if !s.sendStreamDone {
-		if s.recvErr != nil {
-			s.clearer.clearStream(s.StreamID())
-		}
+		done = s.recvErr != nil
 		s.sendStreamDone = true
+	}
+	s.mx.Unlock()
+
+	if done {
+		s.clearer.clearStream(s.StreamID())
 	}
 }
 
 func (s *stateTrackingStream) closeReceive(e error) {
 	s.mx.Lock()
-	defer s.mx.Unlock()
-
 	// clear the stream the first time both the send
 	// and receive are finished
+	var done bool
 	if s.recvErr == nil {
-		if s.sendStreamDone {
-			s.clearer.clearStream(s.StreamID())
-		}
+		done = s.sendStreamDone
 		s.recvErr = e
 		s.signalHasDatagram()
+	}
+	s.mx.Unlock()
+
+	if done {
+		s.clearer.clearStream(s.StreamID())
 	}
 }
 

@@ -102,7 +102,7 @@ type TransportParameters struct {
 	MaxDatagramFrameSize protocol.ByteCount // RFC 9221
 	EnableResetStreamAt  bool               // https://datatracker.ietf.org/doc/draft-ietf-quic-reliable-stream-reset/09/
 	MinAckDelay          *time.Duration
-	VersionInformation   *VersionInformation // RFC 9368
+	VersionInformation   VersionInformation // RFC 9368, ChosenVersion is 0 if not sent
 }
 
 // Unmarshal the transport parameters
@@ -307,7 +307,7 @@ func (p *TransportParameters) readVersionInformation(b []byte, sentBy protocol.P
 	if len(b) < 4 || len(b)%4 != 0 {
 		return fmt.Errorf("invalid length for version_information: %d", len(b))
 	}
-	vi := &VersionInformation{ChosenVersion: protocol.Version(binary.BigEndian.Uint32(b))}
+	vi := VersionInformation{ChosenVersion: protocol.Version(binary.BigEndian.Uint32(b))}
 	if vi.ChosenVersion == 0 {
 		return errors.New("version_information: chosen version is 0")
 	}
@@ -506,7 +506,7 @@ func (p *TransportParameters) Marshal(pers protocol.Perspective) []byte {
 	if p.MinAckDelay != nil {
 		b = p.marshalVarintParam(b, minAckDelayParameterID, uint64(*p.MinAckDelay/time.Microsecond))
 	}
-	if p.VersionInformation != nil {
+	if p.VersionInformation.ChosenVersion != 0 {
 		b = quicvarint.Append(b, uint64(versionInformationParameterID))
 		b = quicvarint.Append(b, 4*uint64(1+len(p.VersionInformation.AvailableVersions)))
 		b = binary.BigEndian.AppendUint32(b, uint32(p.VersionInformation.ChosenVersion))
@@ -645,7 +645,7 @@ func (p *TransportParameters) String() string {
 		logString += ", MinAckDelay: %s"
 		logParams = append(logParams, *p.MinAckDelay)
 	}
-	if p.VersionInformation != nil {
+	if p.VersionInformation.ChosenVersion != 0 {
 		logString += ", ChosenVersion: %s, AvailableVersions: %s"
 		logParams = append(logParams, p.VersionInformation.ChosenVersion, p.VersionInformation.AvailableVersions)
 	}

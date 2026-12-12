@@ -355,7 +355,7 @@ var newConnection = func(
 		InitialSourceConnectionID: srcConnID,
 		RetrySourceConnectionID:   retrySrcConnID,
 		EnableResetStreamAt:       conf.EnableStreamResetPartialDelivery,
-		VersionInformation: &wire.VersionInformation{
+		VersionInformation: wire.VersionInformation{
 			ChosenVersion:     s.version,
 			AvailableVersions: s.config.Versions,
 		},
@@ -494,7 +494,7 @@ var newClientConnection = func(
 		EnableResetStreamAt:       conf.EnableStreamResetPartialDelivery,
 		// We don't support compatible version negotiation (RFC 9368, Section 2.3),
 		// so the first flight is only compatible with its own version.
-		VersionInformation: &wire.VersionInformation{
+		VersionInformation: wire.VersionInformation{
 			ChosenVersion:     s.version,
 			AvailableVersions: []protocol.Version{s.version},
 		},
@@ -2557,8 +2557,8 @@ func (c *Conn) checkTransportParameters(params *wire.TransportParameters) error 
 }
 
 // checkVersionInformation implements the downgrade prevention of RFC 9368, Section 4.
-func (c *Conn) checkVersionInformation(vi *wire.VersionInformation) error {
-	if vi == nil {
+func (c *Conn) checkVersionInformation(vi wire.VersionInformation) error {
+	if vi.ChosenVersion == 0 {
 		// RFC 9368, Section 4 requires the client to close the connection if it reacted to a
 		// Version Negotiation packet and the server didn't send version_information,
 		// unless it negotiated QUIC v1 (Section 8).

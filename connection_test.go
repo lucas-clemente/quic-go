@@ -1406,7 +1406,7 @@ func TestConnectionVersionInformationServer(t *testing.T) {
 	tc := newServerTestConnection(t, nil, nil, false)
 	err := tc.conn.handleTransportParameters(&wire.TransportParameters{
 		InitialSourceConnectionID: protocol.ZeroLengthConnectionID,
-		VersionInformation: &wire.VersionInformation{
+		VersionInformation: wire.VersionInformation{
 			ChosenVersion:     protocol.Version2,
 			AvailableVersions: []protocol.Version{protocol.Version2},
 		},
@@ -1421,14 +1421,14 @@ func TestConnectionVersionInformationClient(t *testing.T) {
 		name      string
 		versions  []protocol.Version // the client starts with the first one
 		version   protocol.Version
-		vi        *wire.VersionInformation
+		vi        wire.VersionInformation
 		expectErr bool
 	}{
 		{
 			name:     "chosen version mismatch",
 			versions: []protocol.Version{v1, v2},
 			version:  v1,
-			vi: &wire.VersionInformation{
+			vi: wire.VersionInformation{
 				ChosenVersion:     v2,
 				AvailableVersions: []protocol.Version{v1, v2},
 			},
@@ -1444,14 +1444,14 @@ func TestConnectionVersionInformationClient(t *testing.T) {
 			name:      "no available versions",
 			versions:  []protocol.Version{v2, v1},
 			version:   v1,
-			vi:        &wire.VersionInformation{ChosenVersion: v1},
+			vi:        wire.VersionInformation{ChosenVersion: v1},
 			expectErr: true,
 		},
 		{
 			name:     "downgrade",
 			versions: []protocol.Version{v2, v1},
 			version:  v1,
-			vi: &wire.VersionInformation{
+			vi: wire.VersionInformation{
 				ChosenVersion:     v1,
 				AvailableVersions: []protocol.Version{v1, v2},
 			},
@@ -1461,7 +1461,7 @@ func TestConnectionVersionInformationClient(t *testing.T) {
 			name:     "valid after Version Negotiation",
 			versions: []protocol.Version{v2, v1},
 			version:  v1,
-			vi: &wire.VersionInformation{
+			vi: wire.VersionInformation{
 				ChosenVersion:     v1,
 				AvailableVersions: []protocol.Version{v1},
 			},

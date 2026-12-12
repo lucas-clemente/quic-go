@@ -54,7 +54,7 @@ func TestTransportParametersStringRepresentation(t *testing.T) {
 		MaxDatagramFrameSize:            876,
 		EnableResetStreamAt:             true,
 		MinAckDelay:                     &minAckDelay,
-		VersionInformation: &VersionInformation{
+		VersionInformation: VersionInformation{
 			ChosenVersion:     protocol.Version1,
 			AvailableVersions: []protocol.Version{protocol.Version1, protocol.Version2},
 		},
@@ -108,7 +108,7 @@ func TestMarshalAndUnmarshalTransportParameters(t *testing.T) {
 		MaxDatagramFrameSize:            protocol.ByteCount(getRandomValue()),
 		EnableResetStreamAt:             getRandomValue()%2 == 0,
 		MinAckDelay:                     &minAckDelay,
-		VersionInformation: &VersionInformation{
+		VersionInformation: VersionInformation{
 			ChosenVersion:     protocol.Version2,
 			AvailableVersions: []protocol.Version{protocol.Version1},
 		},
@@ -476,10 +476,11 @@ func TestTransportParameterErrors(t *testing.T) {
 		},
 		{
 			name: "version_information with chosen version 0",
-			params: &TransportParameters{
-				ActiveConnectionIDLimit: 2,
-				VersionInformation:      &VersionInformation{AvailableVersions: []protocol.Version{protocol.Version1}},
-			},
+			data: func() []byte {
+				b := quicvarint.Append(nil, uint64(versionInformationParameterID))
+				b = quicvarint.Append(b, 8)
+				return append(b, []byte{0, 0, 0, 0, 0, 0, 0, 1}...)
+			}(),
 			perspective:    protocol.PerspectiveServer,
 			expectedErrMsg: "version_information: chosen version is 0",
 		},
@@ -487,7 +488,7 @@ func TestTransportParameterErrors(t *testing.T) {
 			name: "version_information with available version 0",
 			params: &TransportParameters{
 				ActiveConnectionIDLimit: 2,
-				VersionInformation: &VersionInformation{
+				VersionInformation: VersionInformation{
 					ChosenVersion:     protocol.Version1,
 					AvailableVersions: []protocol.Version{protocol.Version1, 0},
 				},
@@ -499,7 +500,7 @@ func TestTransportParameterErrors(t *testing.T) {
 			name: "client's chosen version not in available versions",
 			params: &TransportParameters{
 				ActiveConnectionIDLimit: 2,
-				VersionInformation: &VersionInformation{
+				VersionInformation: VersionInformation{
 					ChosenVersion:     protocol.Version1,
 					AvailableVersions: []protocol.Version{protocol.Version2},
 				},
@@ -1109,7 +1110,7 @@ func FuzzTransportParameters(f *testing.F) {
 			EnableResetStreamAt:     true,
 			RetrySourceConnectionID: rcid,
 			MinAckDelay:             &minAckDelay,
-			VersionInformation: &VersionInformation{
+			VersionInformation: VersionInformation{
 				ChosenVersion:     protocol.Version1,
 				AvailableVersions: []protocol.Version{protocol.Version1},
 			},
@@ -1224,8 +1225,8 @@ func checkTransportParameterInvariants(t *testing.T, tp *TransportParameters, se
 			t.Fatalf("min_ack_delay (%s) is greater than max_ack_delay (%s)", *tp.MinAckDelay, tp.MaxAckDelay)
 		}
 	}
-	if vi := tp.VersionInformation; vi != nil {
-		if vi.ChosenVersion == 0 || slices.Contains(vi.AvailableVersions, 0) {
+	if vi := tp.VersionInformation; vi.ChosenVersion != 0 {
+		if slices.Contains(vi.AvailableVersions, 0) {
 			t.Fatalf("version 0 in version_information: %v", vi)
 		}
 		if sentBy == protocol.PerspectiveClient && !slices.Contains(vi.AvailableVersions, vi.ChosenVersion) {

@@ -2569,6 +2569,8 @@ func (c *Conn) checkVersionInformation(vi wire.VersionInformation) error {
 	if vi.ChosenVersion != c.version {
 		return fmt.Errorf("chosen version %s doesn't match the connection's version %s", vi.ChosenVersion, c.version)
 	}
+	// Only a client that reacted to a Version Negotiation packet validates the server's
+	// Available Versions (RFC 9368, Section 4).
 	if c.perspective == protocol.PerspectiveServer || !c.versionNegotiated {
 		return nil
 	}

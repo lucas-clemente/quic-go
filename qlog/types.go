@@ -166,6 +166,8 @@ func (e transportError) String() string {
 		return "aead_limit_reached"
 	case qerr.NoViablePathError:
 		return "no_viable_path"
+	case qerr.VersionNegotiationErrorErrorCode: // not defined by qlog
+		return ""
 	default:
 		return ""
 	}

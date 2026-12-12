@@ -1402,6 +1402,51 @@ func TestConnectionTransportParameterValidationFailureClient(t *testing.T) {
 	})
 }
 
+func TestConnectionVersionInformationServer(t *testing.T) {
+	tc := newServerTestConnection(t, nil, nil, false)
+	err := tc.conn.handleTransportParameters(&wire.TransportParameters{
+		InitialSourceConnectionID: protocol.ZeroLengthConnectionID,
+		VersionInformation:        &wire.VersionInformation{ChosenVersion: protocol.Version2, AvailableVersions: []protocol.Version{protocol.Version2}},
+	})
+	require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.VersionNegotiationErrorErrorCode})
+}
+
+func TestConnectionVersionInformationClient(t *testing.T) {
+	v1 := protocol.Version1
+	v2 := protocol.Version2
+	for _, tt := range []struct {
+		name      string
+		versions  []protocol.Version // the client starts with the first one
+		version   protocol.Version
+		vi        *wire.VersionInformation
+		expectErr bool
+	}{
+		{"chosen version mismatch", []protocol.Version{v1, v2}, v1, &wire.VersionInformation{ChosenVersion: v2, AvailableVersions: []protocol.Version{v1, v2}}, true},
+		// older quic-go servers don't send version_information
+		{"missing after Version Negotiation", []protocol.Version{v1, v2}, v2, nil, false},
+		{"no available versions", []protocol.Version{v2, v1}, v1, &wire.VersionInformation{ChosenVersion: v1}, true},
+		{"downgrade", []protocol.Version{v2, v1}, v1, &wire.VersionInformation{ChosenVersion: v1, AvailableVersions: []protocol.Version{v1, v2}}, true},
+		{"valid after Version Negotiation", []protocol.Version{v2, v1}, v1, &wire.VersionInformation{ChosenVersion: v1, AvailableVersions: []protocol.Version{v1}}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tc := newClientTestConnection(t, nil, &Config{Versions: tt.versions, DisablePathMTUDiscovery: true}, false, func(c *Conn) {
+				c.version = tt.version
+				c.versionNegotiated = tt.version != tt.versions[0]
+			})
+			err := tc.conn.handleTransportParameters(&wire.TransportParameters{
+				InitialSourceConnectionID:       tc.destConnID,
+				OriginalDestinationConnectionID: tc.destConnID,
+				VersionInformation:              tt.vi,
+			})
+			if tt.expectErr {
+				require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.VersionNegotiationErrorErrorCode})
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestConnectionHandshakeServer(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	cs := mocks.NewMockCryptoSetup(mockCtrl)

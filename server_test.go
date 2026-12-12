@@ -857,6 +857,7 @@ func TestServerGetConfigForClientAccept(t *testing.T) {
 	recorder := newConnConstructorRecorder(&connTestHooks{})
 	server := newTestServer(t, &serverOpts{
 		config: &Config{
+			Versions: []Version{protocol.Version1},
 			GetConfigForClient: func(*ClientInfo) (*Config, error) {
 				return &Config{MaxIncomingStreams: 1234}, nil
 			},
@@ -877,6 +878,7 @@ func TestServerGetConfigForClientAccept(t *testing.T) {
 	select {
 	case args = <-recorder.Args():
 		require.EqualValues(t, 1234, args.config.MaxIncomingStreams)
+		require.Equal(t, []Version{protocol.Version1}, args.config.Versions)
 	case <-time.After(time.Second):
 		t.Fatal("timeout")
 	}

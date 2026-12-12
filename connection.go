@@ -355,6 +355,10 @@ var newConnection = func(
 		InitialSourceConnectionID: srcConnID,
 		RetrySourceConnectionID:   retrySrcConnID,
 		EnableResetStreamAt:       conf.EnableStreamResetPartialDelivery,
+		VersionInformation: &wire.VersionInformation{
+			ChosenVersion:     s.version,
+			AvailableVersions: s.config.Versions,
+		},
 	}
 	if s.config.EnableDatagrams {
 		params.MaxDatagramFrameSize = wire.MaxDatagramSize
@@ -488,6 +492,12 @@ var newClientConnection = func(
 		ActiveConnectionIDLimit:   protocol.MaxActiveConnectionIDs,
 		InitialSourceConnectionID: srcConnID,
 		EnableResetStreamAt:       conf.EnableStreamResetPartialDelivery,
+		// We don't support compatible version negotiation (RFC 9368, Section 2.3),
+		// so the first flight is only compatible with its own version.
+		VersionInformation: &wire.VersionInformation{
+			ChosenVersion:     s.version,
+			AvailableVersions: []protocol.Version{s.version},
+		},
 	}
 	if s.config.EnableDatagrams {
 		params.MaxDatagramFrameSize = wire.MaxDatagramSize
@@ -2492,6 +2502,12 @@ func (c *Conn) handleTransportParameters(params *wire.TransportParameters) error
 			ErrorMessage: err.Error(),
 		}
 	}
+	if err := c.checkVersionInformation(params.VersionInformation); err != nil {
+		return &qerr.TransportError{
+			ErrorCode:    qerr.VersionNegotiationErrorErrorCode,
+			ErrorMessage: err.Error(),
+		}
+	}
 
 	c.peerParams.Store(params)
 	c.packer.SetMaxDatagramFrameSize(params.MaxDatagramFrameSize)
@@ -2536,6 +2552,32 @@ func (c *Conn) checkTransportParameters(params *wire.TransportParameters) error 
 	// A server that chooses a zero-length connection ID must not provide a preferred address.
 	if params.PreferredAddress != nil && c.handshakeDestConnID.Len() == 0 {
 		return errors.New("received preferred_address, although the server uses a zero-length connection ID")
+	}
+	return nil
+}
+
+// checkVersionInformation implements the downgrade prevention of RFC 9368, Section 4.
+func (c *Conn) checkVersionInformation(vi *wire.VersionInformation) error {
+	if vi == nil {
+		// RFC 9368, Section 4 requires the client to close the connection if it reacted to a
+		// Version Negotiation packet and the server didn't send version_information,
+		// unless it negotiated QUIC v1 (Section 8).
+		// TODO: enforce this once quic-go servers that don't send version_information are no longer deployed.
+		return nil
+	}
+	if vi.ChosenVersion != c.version {
+		return fmt.Errorf("chosen version %s doesn't match the connection's version %s", vi.ChosenVersion, c.version)
+	}
+	if c.perspective == protocol.PerspectiveServer || !c.versionNegotiated {
+		return nil
+	}
+	// The client must have selected the same version from a Version Negotiation packet
+	// listing the server's Available Versions plus the Negotiated Version.
+	if len(vi.AvailableVersions) == 0 {
+		return errors.New("empty available versions after Version Negotiation")
+	}
+	if v, _ := protocol.ChooseSupportedVersion(c.config.Versions, append(slices.Clip(vi.AvailableVersions), c.version)); v != c.version {
+		return fmt.Errorf("version downgrade detected: would have selected %s, using %s", v, c.version)
 	}
 	return nil
 }

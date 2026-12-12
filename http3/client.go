@@ -222,11 +222,17 @@ func (c *ClientConn) handleControlStream(str *quic.ReceiveStream, fp *frameParse
 }
 
 func (c *ClientConn) onStreamsEmpty() {
-	c.streamMx.Lock()
-	defer c.streamMx.Unlock()
+	// The server sent a GOAWAY, or shutdown was called.
+	if c.goAwayCtx.Err() != nil {
+		c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
+	}
+}
 
-	// The server is performing a graceful shutdown.
-	if c.maxStreamID != invalidStreamID {
+// shutdown closes the connection once the requests in flight are done.
+// As after receiving a GOAWAY, no new requests can be sent.
+func (c *ClientConn) shutdown() {
+	c.goAwayCancel()
+	if !c.rawConn.HasActiveStreams() {
 		c.conn.CloseWithError(quic.ApplicationErrorCode(ErrCodeNoError), "")
 	}
 }

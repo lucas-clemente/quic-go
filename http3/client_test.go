@@ -741,6 +741,25 @@ func testClientConnGoAway(t *testing.T, withStream bool) {
 	)
 }
 
+func TestClientConnShutdown(t *testing.T) {
+	// without requests in flight, the connection is closed right away
+	clientConn, _ := newConnPair(t)
+	cc := (&Transport{}).NewClientConn(clientConn)
+	cc.shutdown()
+	require.Error(t, cc.Context().Err())
+
+	// otherwise, it is closed once the requests are done
+	clientConn, _ = newConnPair(t)
+	cc = (&Transport{}).NewClientConn(clientConn)
+	str, err := cc.OpenRequestStream(context.Background())
+	require.NoError(t, err)
+	cc.shutdown()
+	require.NoError(t, cc.Context().Err())
+	str.Close()
+	str.CancelRead(1337)
+	require.Error(t, cc.Context().Err())
+}
+
 func TestClientConnGoAwayConcurrent(t *testing.T) {
 	clientConn, serverConn := newConnPair(t, withServerBidiStreamLimit(2)) // allows streams 0 and 4
 

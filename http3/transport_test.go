@@ -264,6 +264,34 @@ func TestTransportConnectionReuse(t *testing.T) {
 	require.Equal(t, 1, dialCount)
 }
 
+func TestTransportClosesRemovedConnectionWhenUnused(t *testing.T) {
+	conn, _ := newConnPair(t)
+	mockCtrl := gomock.NewController(t)
+	cl := NewMockClientConn(mockCtrl)
+	tr := &Transport{
+		Dial: func(context.Context, string, *tls.Config, *quic.Config) (*quic.Conn, error) {
+			return conn, nil
+		},
+		newClientConn: func(*quic.Conn) clientConn { return cl },
+	}
+
+	req1 := httptest.NewRequest(http.MethodGet, "https://quic-go.net/file1.html", nil)
+	req2 := httptest.NewRequest(http.MethodGet, "https://quic-go.net/file2.html", nil)
+	var shutdown bool
+	cl.EXPECT().shutdown().Do(func() { shutdown = true })
+	cl.EXPECT().RoundTrip(req1).DoAndReturn(func(*http.Request) (*http.Response, error) {
+		// req2 is retried on a new connection, while req1 still uses the old one
+		_, err := tr.RoundTrip(req2)
+		require.NoError(t, err)
+		require.False(t, shutdown)
+		return &http.Response{}, nil
+	})
+	cl.EXPECT().RoundTrip(req2).Return(nil, &Error{ErrorCode: ErrCodeRequestRejected})
+	cl.EXPECT().RoundTrip(req2).Return(&http.Response{}, nil)
+	_, err := tr.RoundTrip(req1)
+	require.NoError(t, err)
+}
+
 // Requests reuse the same underlying QUIC connection.
 // If a request experiences an error, the behavior depends on the nature of that error.
 func TestTransportConnectionRedial(t *testing.T) {
@@ -341,6 +369,8 @@ func testTransportConnectionRedial(t *testing.T, req *http.Request, roundtripErr
 
 	var body string
 	cl.EXPECT().RoundTrip(req).Return(nil, roundtripErr)
+	// the connection is removed from the pool, and closed
+	cl.EXPECT().shutdown()
 	if expectRedial {
 		cl.EXPECT().RoundTrip(gomock.Any()).DoAndReturn(func(r *http.Request) (*http.Response, error) {
 			b, err := io.ReadAll(r.Body)

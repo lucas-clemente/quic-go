@@ -1,3 +1,7 @@
+codecov:
+  notify:
+    # The number of coverage uploads: one per job of the unit.yml matrix.
+    after_n_builds: 6
 coverage:
   round: nearest
   ignore:

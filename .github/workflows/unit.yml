@@ -72,13 +72,16 @@ jobs:
       - name: Run benchmark tests
         # only check that the benchmarks still work, including when run for multiple iterations
         run: go test -v -run=^$ -benchtime 10x -bench=. ./...
-      - name: Save coverage profiles
+      - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        env:
+          OS: ${{ matrix.os }}
+          GO: ${{ matrix.go }}
         with:
-          name: coverage-${{ matrix.os }}-go${{ matrix.go }}
-          path: coverage*.txt
-          retention-days: 1
+          files: coverage.txt,coverage-root.txt
+          env_vars: OS,GO
+          token: ${{ secrets.CODECOV_TOKEN }}
       - name: Upload test report to Codecov
         if: ${{ !cancelled() }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -103,20 +106,5 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      # Codecov posts its status after every upload, so the profiles of all jobs are uploaded at once.
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: coverage-*
-          path: coverage
-      - name: List coverage profiles
-        id: coverage
-        run: echo "files=$(find coverage -name '*.txt' | paste -sd, -)" >> "$GITHUB_OUTPUT"
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: ${{ steps.coverage.outputs.files }}
-          disable_search: true
-          token: ${{ secrets.CODECOV_TOKEN }}
       - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: exit 1

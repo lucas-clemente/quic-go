@@ -26,6 +26,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      # Codecov waits for one coverage upload per job before posting its status.
+      - name: Check that after_n_builds in codecov.yml matches the number of jobs
+        shell: bash
+        run: |
+          grep -qw "after_n_builds: ${{ strategy.job-total }}" codecov.yml
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go }}

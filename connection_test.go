@@ -3729,6 +3729,24 @@ func TestConnectionPathChallengeTrackingLimit(t *testing.T) {
 	require.NoError(t, tc.conn.handlePathChallengeFrame(&wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}}, path.id, monotime.Now()))
 }
 
+func TestConnectionPathChallengeOnActivePath(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	unpacker := NewMockUnpacker(mockCtrl)
+	tc := newServerTestConnection(t, mockCtrl, nil, false, connectionOptUnpacker(unpacker), connectionOptHandshakeConfirmed())
+
+	pc := &wire.PathChallengeFrame{Data: [8]byte{1, 2, 3, 4, 5, 6, 7, 8}}
+	data, err := pc.Append(nil, protocol.Version1)
+	require.NoError(t, err)
+	unpacker.EXPECT().UnpackShortHeader(gomock.Any(), gomock.Any()).Return(
+		protocol.PacketNumber(1), protocol.PacketNumberLen2, protocol.KeyPhaseZero, data, nil,
+	)
+	_, err = tc.conn.handleOnePacket(getShortHeaderPacket(t, tc.remoteAddr, tc.srcConnID, 1, nil), 0, activePathID)
+	require.NoError(t, err)
+
+	frames, _ := tc.conn.framer.AppendControlFrames(nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Equal(t, []ackhandler.Frame{{Frame: &wire.PathResponseFrame{Data: pc.Data}}}, frames)
+}
+
 func TestConnectionMigration(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		testConnectionMigration(t, false)

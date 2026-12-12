@@ -53,8 +53,10 @@ func TestTransportParametersStringRepresentation(t *testing.T) {
 		MaxDatagramFrameSize:            876,
 		EnableResetStreamAt:             true,
 		MinAckDelay:                     &minAckDelay,
-		ChosenVersion:                   protocol.Version1,
-		AvailableVersions:               []protocol.Version{protocol.Version1, protocol.Version2},
+		VersionInformation: VersionInformation{
+			ChosenVersion:     protocol.Version1,
+			AvailableVersions: []protocol.Version{protocol.Version1, protocol.Version2},
+		},
 	}
 	expected := "&wire.TransportParameters{OriginalDestinationConnectionID: deadbeef, InitialSourceConnectionID: decafbad, RetrySourceConnectionID: deadc0de, InitialMaxStreamDataBidiLocal: 1234, InitialMaxStreamDataBidiRemote: 2345, InitialMaxStreamDataUni: 3456, InitialMaxData: 4567, MaxBidiStreamNum: 1337, MaxUniStreamNum: 7331, MaxIdleTimeout: 42s, AckDelayExponent: 14, MaxAckDelay: 37ms, ActiveConnectionIDLimit: 123, StatelessResetToken: 0x112233445566778899aabbccddeeff00, MaxDatagramFrameSize: 876, EnableResetStreamAt: true, MinAckDelay: 42ms, ChosenVersion: v1, AvailableVersions: [v1 v2]}"
 	require.Equal(t, expected, p.String())
@@ -105,8 +107,10 @@ func TestMarshalAndUnmarshalTransportParameters(t *testing.T) {
 		MaxDatagramFrameSize:            protocol.ByteCount(getRandomValue()),
 		EnableResetStreamAt:             getRandomValue()%2 == 0,
 		MinAckDelay:                     &minAckDelay,
-		ChosenVersion:                   protocol.Version2,
-		AvailableVersions:               []protocol.Version{protocol.Version1},
+		VersionInformation: VersionInformation{
+			ChosenVersion:     protocol.Version2,
+			AvailableVersions: []protocol.Version{protocol.Version1},
+		},
 	}
 	data := params.Marshal(protocol.PerspectiveServer)
 
@@ -132,8 +136,7 @@ func TestMarshalAndUnmarshalTransportParameters(t *testing.T) {
 	require.Equal(t, params.EnableResetStreamAt, p.EnableResetStreamAt)
 	require.NotNil(t, p.MinAckDelay)
 	require.Equal(t, minAckDelay, *p.MinAckDelay)
-	require.Equal(t, params.ChosenVersion, p.ChosenVersion)
-	require.Equal(t, params.AvailableVersions, p.AvailableVersions)
+	require.Equal(t, params.VersionInformation, p.VersionInformation)
 }
 
 func TestResetStreamAtTransportParameterCodepoints(t *testing.T) {
@@ -1092,8 +1095,10 @@ func FuzzTransportParameters(f *testing.F) {
 			EnableResetStreamAt:     true,
 			RetrySourceConnectionID: rcid,
 			MinAckDelay:             &minAckDelay,
-			ChosenVersion:           protocol.Version1,
-			AvailableVersions:       []protocol.Version{protocol.Version1},
+			VersionInformation: VersionInformation{
+				ChosenVersion:     protocol.Version1,
+				AvailableVersions: []protocol.Version{protocol.Version1},
+			},
 		}).Marshal(protocol.PerspectiveClient), savedParams},
 		// session ticket
 		{savedParams, savedParams},

@@ -1406,7 +1406,7 @@ func TestConnectionVersionInformationServer(t *testing.T) {
 	tc := newServerTestConnection(t, nil, nil, false)
 	err := tc.conn.handleTransportParameters(&wire.TransportParameters{
 		InitialSourceConnectionID: protocol.ZeroLengthConnectionID,
-		ChosenVersion:             protocol.Version2,
+		VersionInformation:        wire.VersionInformation{ChosenVersion: protocol.Version2},
 	})
 	require.ErrorIs(t, err, &qerr.TransportError{ErrorCode: qerr.VersionNegotiationErrorErrorCode})
 }
@@ -1428,8 +1428,10 @@ func TestConnectionVersionInformationClient(t *testing.T) {
 		return tc.conn.handleTransportParameters(&wire.TransportParameters{
 			InitialSourceConnectionID:       tc.destConnID,
 			OriginalDestinationConnectionID: tc.destConnID,
-			ChosenVersion:                   chosen,
-			AvailableVersions:               available,
+			VersionInformation: wire.VersionInformation{
+				ChosenVersion:     chosen,
+				AvailableVersions: available,
+			},
 		})
 	}
 	require.NoError(t, handle(0)) // older quic-go servers don't send version_information

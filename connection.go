@@ -2562,7 +2562,10 @@ func (c *Conn) checkVersionInformation(vi *wire.VersionInformation) error {
 		// RFC 9368, Section 4 requires the client to close the connection if it reacted to a
 		// Version Negotiation packet and the server didn't send version_information,
 		// unless it negotiated QUIC v1 (Section 8).
-		// TODO: enforce this once quic-go servers that don't send version_information are no longer deployed.
+		if c.perspective == protocol.PerspectiveClient && c.versionNegotiated && c.version != protocol.Version1 {
+			// TODO(#6451): return an error once quic-go servers without version_information are no longer deployed
+			return nil
+		}
 		return nil
 	}
 	if vi.ChosenVersion != c.version {
